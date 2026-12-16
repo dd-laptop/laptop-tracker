@@ -382,7 +382,7 @@
     });
     var r = $('retire');
     if (r) r.addEventListener('click', function () {
-      if (!confirm('Retire ' + id + '? It comes off the borrower form and stays greyed out on Status.')) return;
+      if (!confirm('Retire ' + id + '? Borrowers can no longer move it, and it stays greyed out on Status.')) return;
       setBusy(true);
       call('logMove', { id: id, holder: 'Retired', when: '', note: '' }, function (msg) {
         toast(msg); setBusy(false); load(true);
@@ -400,7 +400,7 @@
       '<label class="f">Notes</label><textarea id="aNotes" placeholder="For an SSD: In &lt;laptop serial&gt;"></textarea>' +
       '<label class="f">Who has it now?</label><select id="aHolder">' + holderOptions('') + '</select>' +
       '<div class="actions"><button id="saveAdd" class="primary" data-busy>Add</button></div>' +
-      '<p class="muted">Laptops and accessories go on the borrower form straight away. Print the new sticker from the sticker tool (Export for stickers, then "Only these items").</p>' +
+      '<p class="muted">Borrowers can scan it as soon as it has a label: run Laptop tracker &gt; Make labels for the Niimbot and print its row from the Labels tab.</p>' +
       '</section>';
     showDrawer(html);
     $('saveAdd').addEventListener('click', function () {

@@ -1,8 +1,9 @@
 /**
  * Laptop tracker
  *
- * This project has two files: Code.gs (this one) and Admin.html.
- * After pasting both, save, reload the sheet, then use the "Laptop tracker" menu.
+ * Three files in this Apps Script project: Code.gs (this one), Admin.html (the
+ * admin page) and Borrow.html (what people see when they scan a sticker).
+ * The source of truth is the GitHub repo dd-laptop/laptop-tracker.
  *
  * The only part you should normally edit is CONFIG below.
  */
@@ -11,38 +12,6 @@
 // CONFIG: edit freely
 // ---------------------------------------------------------------------------
 const CONFIG = {
-  formTitle: 'Laptop tracker',
-
-  // Confluence import. Left side is what the script uses, right side is the
-  // column heading in your Confluence table (case and extra spaces ignored).
-  // Set a value to '' if your table doesn't have that column.
-  importColumns: {
-    serial: 'Serial ID',          // required: becomes the sticker ID
-    model: 'Model',
-    name: 'Name',                 // person who has it
-    location: 'Location',
-    kit: 'Accessories',           // free text, copied to the Kit column
-    history: 'Timeline remarks',  // kept as Legacy history on Items
-    notes: 'Notes',               // colour etc.
-  },
-
-  // A location (or name) containing any of these words is treated as a locker.
-  // The location text itself becomes the locker name, e.g. "Locker B".
-  lockerWords: ['locker', 'cabinet'],
-
-  // A location (or name) containing the word on the left becomes the state on
-  // the right. Checked before names and lockers.
-  stateWords: [
-    ['repair', 'Out for repair'],
-    ['rma', 'Out for repair'],
-    ['missing', 'Missing'],
-    ['lost', 'Missing'],
-    ['retire', 'Retired'],
-    ['dispos', 'Retired'],
-    ['written off', 'Retired'],
-    ['write off', 'Retired'],
-  ],
-
   // Kit text containing any of these words is highlighted orange on Status so
   // you can tidy it.
   kitProblemWords: ['missing', 'lost', 'broken', 'damaged', 'faulty'],
@@ -52,13 +21,13 @@ const CONFIG = {
 
   defaultType: 'Laptop',
 
-  // Types the admin page offers. Types in adminOnlyTypes are left off the
-  // borrower form and the sticker export (moved through the admin page only).
+  // Types the admin page offers. Types in adminOnlyTypes are moved through the
+  // admin page only: no borrower page actions, no sticker label.
   types: ['Laptop', 'SSD', 'Accessory'],
   adminOnlyTypes: ['SSD'],
 
   // Backups: an .xlsx copy of the whole sheet, saved in a "Laptop tracker
-  // backups" folder next to the sheet. Made daily and before Set up / Import.
+  // backups" folder next to the sheet. Made daily and before Set up.
   backupsToKeep: 30,
   backupHour: 3, // 3am, in the script's time zone
 };
@@ -70,18 +39,20 @@ const SHEETS = {
   status: 'Status',
   items: 'Items',
   holders: 'Holders',
-  responses: 'Responses',
   adminLog: 'Admin log',
   pageLog: 'Page log',
   labels: 'Labels',
   seed: 'Seed',
   log: 'Log',
   settings: 'Settings',
-  import: 'Confluence import',
 };
-const STATES = ['Out for repair', 'Missing', 'Retired'];   // on the borrower form
-const ADMIN_STATES = ['In a laptop'];                       // admin page only
-const KIT_QUESTION = 'Anything missing or damaged?';
+// Tabs from earlier versions, removed once by retireGoogleForm_()
+const LEGACY_TABS = { responses: 'Responses', import: 'Confluence import', guide: 'README' };
+
+const STATES = ['Out for repair', 'Missing', 'Retired'];
+const ADMIN_STATES = ['In a laptop'];       // admin page only
+const PAGE_STATES = ['Out for repair'];     // states a borrower may pick; Missing/Retired stay admin-only
+const PAGE_HISTORY = 10;                    // moves shown on the borrower page
 
 const ITEMS_HEADERS = ['Serial ID', 'Type', 'Model', 'Kit', 'Notes', 'Legacy history', 'Retired'];
 const IT = { id: 0, type: 1, model: 2, kit: 3, notes: 4, history: 5, retired: 6 };
@@ -92,15 +63,15 @@ const COL_VERIFIED = ST.verified + 1;
 const COL_LAST_VERIFIED = ST.lastVerified + 1;
 
 const HOLDERS_HEADERS = ['Name', 'Kind'];
-const SEED_HEADERS = ['Timestamp', 'Item', 'Who has it now?', 'When did it move?', KIT_QUESTION];
+// Starting positions from the one-off Confluence import (kept as history)
+const SEED_HEADERS = ['Timestamp', 'Item', 'Who has it now?', 'When did it move?', 'Anything missing or damaged?'];
 const ADMIN_LOG_HEADERS = ['Timestamp', 'Item', 'Who has it now?', 'When did it move?', 'Note', 'By'];
 // Moves logged on the borrower page. "Name on phone" is self-reported: whatever name the phone remembers.
 const PAGE_LOG_HEADERS = ['Timestamp', 'Item', 'Who has it now?', 'When did it move?', 'Note', 'Name on phone'];
-const PAGE_STATES = ['Out for repair'];   // states a borrower may pick; Missing/Retired stay admin-only
-const PAGE_HISTORY = 10;                  // moves shown on the borrower page
 const LOG_HEADERS = ['Item', 'Holder', 'Effective', 'Kit note', 'Source', 'By'];
 const SETTINGS_HEADERS = ['Admin emails'];
-const ISSUE_HEADER = 'Import issue';
+// "Name on phone" given to moves copied over from the retired Google Form
+const FORM_MIGRATION_NAME = '(Google Form)';
 
 // ---------------------------------------------------------------------------
 // Menu
@@ -109,16 +80,15 @@ function onOpen() {
   SpreadsheetApp.getUi()
     .createMenu('Laptop tracker')
     .addItem('Admin page', 'openAdminPage')
-    .addSeparator()
-    .addItem('1. Set up (safe to rerun)', 'setup')
-    .addItem('2. Import from Confluence', 'importFromConfluence')
-    .addItem('Sync form and Status', 'syncAll')
+    .addItem('Refresh Status', 'refreshStatus')
     .addSeparator()
     .addItem('Make labels for the Niimbot', 'buildLabels')
     .addItem('Show links', 'showLinks')
+    .addItem('Back up now', 'backupNowFromMenu')
+    .addSeparator()
+    .addItem('Set up (safe to rerun)', 'setup')
     .addItem('Set admin page URL', 'setAdminUrl')
     .addItem('Set sticker address', 'setStickerBase')
-    .addItem('Back up now', 'backupNowFromMenu')
     .addToUi();
 }
 
@@ -169,45 +139,10 @@ function setup() {
   const settings = getOrCreateSheet_(ss, SHEETS.settings, SETTINGS_HEADERS);
   settings.setColumnWidth(1, 280);
 
-  getOrCreateSheet_(ss, SHEETS.import, []);
+  // One-time move off the Google Form and removal of old tabs (no-op afterwards)
+  const retired = retireGoogleForm_(ss);
 
-  // Form
-  let form = getForm_();
-  if (!form) {
-    form = FormApp.create(CONFIG.formTitle);
-    form.setDescription('Scan the sticker, pick who has it now, submit. Takes 10 seconds.')
-      .setConfirmationMessage('Logged. Thanks!')
-      .setAllowResponseEdits(false)
-      .setCollectEmail(false)
-      .setShowLinkToRespondAgain(true);
-    const itemQ = form.addListItem().setTitle('Item').setRequired(true)
-      .setHelpText('Filled in from the sticker. If the sticker is missing, find the serial number on the laptop.');
-    itemQ.setChoiceValues(['(no items yet)']);
-    const holderQ = form.addListItem().setTitle('Who has it now?').setRequired(true);
-    holderQ.setChoiceValues(STATES);
-    form.addDateItem().setTitle('When did it move?')
-      .setHelpText('Leave blank if it just moved.').setRequired(false);
-    setProp_('formId', form.getId());
-    setProp_('itemQId', String(itemQ.getId()));
-    setProp_('holderQId', String(holderQ.getId()));
-
-    form.setDestination(FormApp.DestinationType.SPREADSHEET, ss.getId());
-    SpreadsheetApp.flush();
-    const resp = findResponseSheet_(ss, form);
-    if (!resp) throw new Error('Could not find the form responses tab. Reload the sheet and run Set up again.');
-    resp.setName(SHEETS.responses);
-    resp.getRange('B:B').setNumberFormat('@');
-  }
-  // Added separately so forms made by an earlier version of this script get it too
-  if (!prop_('kitQId')) {
-    const kitQ = form.addTextItem().setTitle(KIT_QUESTION).setRequired(false)
-      .setHelpText('Optional. E.g. "charger missing". Once it\'s sorted, log the laptop again and write "' +
-        CONFIG.kitClearedText + '".');
-    setProp_('kitQId', String(kitQ.getId()));
-    SpreadsheetApp.flush();
-  }
-
-  // Log (hidden): every movement from Seed, Responses and Admin log
+  // Log (hidden): every movement from Seed, Admin log and Page log
   // Log holds only a formula's output, so it is rebuilt from scratch every time
   // (the column guard in getOrCreateSheet_ is for tabs with real data).
   let log = ss.getSheetByName(SHEETS.log);
@@ -233,14 +168,10 @@ function setup() {
   ss.setActiveSheet(status);
   ss.moveActiveSheet(1);
 
-  // Access: admins edit Items, Holders, Admin log and Status; only the owner
-  // edits Responses, Seed, Log and Settings.
+  // Access: admins edit Items, Holders, Admin log, Page log and Status; only the
+  // owner edits Seed, Log and Settings.
   const admins = readAdmins_(ss);
-  if (admins.length) {
-    ss.addEditors(admins);
-    form.addEditors(admins);
-  }
-  protectSheet_(ss.getSheetByName(SHEETS.responses), 'Responses: owner only', []);
+  if (admins.length) ss.addEditors(admins);
   protectSheet_(seed, 'Seed: owner only', []);
   protectSheet_(log, 'Log: owner only', []);
   protectSheet_(settings, 'Settings: owner only', []);
@@ -257,32 +188,32 @@ function setup() {
     ScriptApp.newTrigger('dailyBackup').timeBased().everyDays(1).atHour(CONFIG.backupHour).create();
   }
 
-  if (readTable_(items, 1).length) syncAll_(true);
+  if (readTable_(items, 1).length) refreshStatus_();
 
-  ui.alert('Set up done.' +
-    (admins.length ? '\n\nAdmins: ' + admins.join(', ') : '\n\nNo admins yet: add their emails to the Settings tab and run Set up again.') +
-    '\n\nIf you haven\'t imported yet: paste your Confluence table into the "' + SHEETS.import +
-    '" tab (heading row in row 1), then run Laptop tracker > 2. Import from Confluence.');
+  const lines = ['Set up done.'];
+  if (retired) {
+    lines.push('', 'The Google Form is retired: it no longer accepts responses and is unlinked from this sheet. ' +
+      retired.moved + ' form entries were copied to the Page log' +
+      (retired.removedTabs.length ? ', and these old tabs were removed: ' + retired.removedTabs.join(', ') : '') + '.');
+  }
+  lines.push('', admins.length ? 'Admins: ' + admins.join(', ')
+    : 'No admins yet: add their emails to the Settings tab and run Set up again.');
+  ui.alert(lines.join('\n'));
 }
 
 // Log columns: Item, Holder, Effective date, Kit note, Source, By.
-// A "When did it move?" on the same day as submission counts as the
-// submission time, so same-day entries keep their real order.
+// A "When did it move?" on the same day as the entry counts as the entry's
+// time, so same-day entries keep their real order.
 const LOG_FORMULA_ =
   '=ARRAYFORMULA(LET(' +
   'eff, LAMBDA(t, w, IF(w = "", t, IF(INT(t) = INT(w), t, w))),' +
   'sT, Seed!A2:A, sI, Seed!B2:B, sH, Seed!C2:C, sN, Seed!E2:E,' +
-  // INDIRECT because Google Forms inserts a row per response, and Sheets shifts
-  // plain references to the responses tab (A2:A becomes A3:A, skipping rows).
-  'rT, INDIRECT("Responses!A2:A"), rI, INDIRECT("Responses!B2:B"), rH, INDIRECT("Responses!C2:C"),' +
-  'rW, INDIRECT("Responses!D2:D"), rN, INDIRECT("Responses!E2:E"),' +
   "aT, 'Admin log'!A2:A, aI, 'Admin log'!B2:B, aH, 'Admin log'!C2:C, aW, 'Admin log'!D2:D," +
   "aN, 'Admin log'!E2:E, aB, 'Admin log'!F2:F," +
   "pT, 'Page log'!A2:A, pI, 'Page log'!B2:B, pH, 'Page log'!C2:C, pW, 'Page log'!D2:D," +
   "pN, 'Page log'!E2:E, pB, 'Page log'!F2:F," +
   'all, VSTACK(' +
   'HSTACK(sI, sH, sT, sN, IF(sI = "", "", "Import"), IF(sI = "", "", "")),' +
-  'HSTACK(rI, rH, MAP(rT, rW, eff), rN, IF(rI = "", "", "Form"), IF(rI = "", "", "")),' +
   'HSTACK(aI, aH, MAP(aT, aW, eff), aN, IF(aI = "", "", "Admin"), aB),' +
   'HSTACK(pI, pH, MAP(pT, pW, eff), pN, IF(pI = "", "", "Page"), pB)),' +
   'IFERROR(FILTER(all, CHOOSECOLS(all, 1) <> ""), "")))';
@@ -309,213 +240,18 @@ function setStatusFormatting_(status) {
 }
 
 // ---------------------------------------------------------------------------
-// Confluence import
-// ---------------------------------------------------------------------------
-function importFromConfluence() {
-  const ss = ss_();
-  const ui = SpreadsheetApp.getUi();
-  const sheet = ss.getSheetByName(SHEETS.import);
-  if (!sheet || sheet.getLastRow() < 2) {
-    ui.alert('Paste the Confluence table into the "' + SHEETS.import + '" tab first, with the heading row in row 1.');
-    return;
-  }
-
-  // After launch, re-importing would reset everyone's starting position.
-  const resp = ss.getSheetByName(SHEETS.responses);
-  const adminLog = ss.getSheetByName(SHEETS.adminLog);
-  const realMoves = (resp ? readTable_(resp, 1).length : 0) + (adminLog ? readTable_(adminLog, 1).length : 0);
-  if (realMoves) {
-    const answer = ui.alert('Import again?',
-      realMoves + ' moves have been logged since launch. Importing again replaces the starting positions ' +
-      'and overwrites Model, Kit, Notes and Legacy history with what\'s in the Confluence table. ' +
-      'Logged moves are kept, and a backup is made first.\n\nContinue?', ui.ButtonSet.YES_NO);
-    if (answer !== ui.Button.YES) return;
-  }
-  backupNow_('before-import');
-
-  const lock = LockService.getScriptLock();
-  lock.waitLock(30000);
-  try {
-    // Read, dropping a previous "Import issue" column if there is one.
-    let values = sheet.getDataRange().getDisplayValues();
-    let issueCol = values[0].findIndex(h => normalise_(h) === normalise_(ISSUE_HEADER));
-    if (issueCol >= 0) {
-      sheet.getRange(1, issueCol + 1, sheet.getMaxRows(), 1).clearContent();
-      values = values.map(r => r.slice(0, issueCol));
-    } else {
-      issueCol = values[0].length;
-    }
-    sheet.getRange(1, 1, sheet.getMaxRows(), sheet.getMaxColumns()).setBackground(null);
-
-    const result = buildImport(values[0], values.slice(1), CONFIG, readHolders_(ss));
-    if (result.error) { ui.alert(result.error); return; }
-
-    // Issues next to their rows
-    sheet.getRange(1, issueCol + 1).setValue(ISSUE_HEADER).setFontWeight('bold');
-    result.issues.forEach(i => {
-      sheet.getRange(i.row + 2, issueCol + 1).setValue(i.message);
-      sheet.getRange(i.row + 2, 1, 1, issueCol + 1).setBackground('#f4cccc');
-    });
-
-    // Holders
-    const holders = ss.getSheetByName(SHEETS.holders);
-    if (result.newHolders.length) {
-      holders.getRange(holders.getLastRow() + 1, 1, result.newHolders.length, 2)
-        .setValues(result.newHolders.map(h => [h.name, h.kind]));
-    }
-
-    // Items: update existing rows by ID, append new ones
-    const items = ss.getSheetByName(SHEETS.items);
-    const existing = readTable_(items, ITEMS_HEADERS.length);
-    const byId = new Map(existing.map((r, i) => [String(r[IT.id]), i]));
-    result.items.forEach(it => {
-      const row = [];
-      row[IT.id] = it.id;
-      row[IT.type] = it.type;
-      row[IT.model] = it.model;
-      row[IT.kit] = it.kit;
-      row[IT.notes] = it.notes;
-      row[IT.history] = it.history;
-      row[IT.retired] = it.retired;
-      if (byId.has(it.id)) {
-        const old = existing[byId.get(it.id)];
-        row[IT.type] = old[IT.type] || it.type;
-        [IT.model, IT.kit, IT.notes, IT.history].forEach(k => { row[k] = row[k] || old[k]; });
-        row[IT.retired] = old[IT.retired] === true || it.retired;
-        existing[byId.get(it.id)] = row;
-      } else {
-        byId.set(it.id, existing.length);
-        existing.push(row);
-      }
-    });
-    if (existing.length) {
-      items.getRange(2, 1, existing.length, ITEMS_HEADERS.length).setValues(existing);
-      setCheckboxes_(items.getRange(2, IT.retired + 1, existing.length, 1));
-    }
-
-    // Seed: replaced every run, dated now (launch day)
-    const seed = ss.getSheetByName(SHEETS.seed);
-    if (seed.getLastRow() > 1) seed.getRange(2, 1, seed.getLastRow() - 1, SEED_HEADERS.length).clearContent();
-    const now = new Date();
-    if (result.seeds.length) {
-      seed.getRange(2, 1, result.seeds.length, SEED_HEADERS.length)
-        .setValues(result.seeds.map(s => [now, s.id, s.holder, '', '']));
-    }
-
-    syncAll_(true);
-
-    const lines = [
-      result.items.length + ' items imported.',
-      result.issues.length + ' rows need fixing (highlighted red in "' + SHEETS.import + '").',
-    ];
-    if (result.kitProblems) {
-      lines.push(result.kitProblems + ' kits mention a problem (orange on Status). Tidy their Kit text on Items.');
-    }
-    if (result.newHolders.length) {
-      lines.push('', 'Added to Holders (check spellings, merge duplicates):');
-      result.newHolders.forEach(h => lines.push('  ' + h.kind + ': ' + h.name));
-    }
-    lines.push('', 'Fix the red rows in Confluence import and run this again. It is safe to rerun.');
-    ui.alert(lines.join('\n'));
-  } finally {
-    lock.releaseLock();
-  }
-}
-
-/**
- * Pure mapping from a pasted table to items, seed rows, holders and issues.
- * holders: [{name, kind}] already on the Holders tab.
- */
-function buildImport(headers, rows, config, holders) {
-  const cols = {};
-  const norm = headers.map(normalise_);
-  for (const key of Object.keys(config.importColumns)) {
-    const wanted = config.importColumns[key];
-    if (!wanted) { cols[key] = -1; continue; }
-    cols[key] = norm.indexOf(normalise_(wanted));
-    // Fall back to a heading that starts with it, e.g. "Notes (colour)" for "Notes"
-    if (cols[key] < 0) cols[key] = norm.findIndex(h => h.startsWith(normalise_(wanted)));
-    if (cols[key] < 0 && key === 'serial') {
-      return { error: 'Could not find the "' + wanted + '" column. Headings found: ' + headers.join(', ') +
-        '\n\nEdit CONFIG.importColumns at the top of the script to match.' };
-    }
-  }
-  const get = (row, key) => (cols[key] >= 0 ? clean_(row[cols[key]]) : '');
-
-  const known = new Map(holders.map(h => [normalise_(h.name), h]));
-  const newHolders = [];
-  const addHolder = (name, kind) => {
-    const k = normalise_(name);
-    if (known.has(k)) return known.get(k).name;
-    const h = { name: name, kind: kind };
-    known.set(k, h);
-    newHolders.push(h);
-    return name;
-  };
-  const stateFor = text => {
-    if (!text) return '';
-    const hit = config.stateWords.find(([w]) => hasWord_(text, w));
-    return hit ? hit[1] : '';
-  };
-  const isLocker = text => {
-    if (!text) return false;
-    const h = known.get(normalise_(text));
-    if (h && h.kind === 'Locker') return true;
-    return config.lockerWords.some(w => hasWord_(text, w));
-  };
-
-  const items = [], seeds = [], issues = [];
-  const seen = new Set();
-  let kitProblems = 0;
-  rows.forEach((row, i) => {
-    if (row.every(c => clean_(c) === '')) return;
-    const id = get(row, 'serial');
-    if (!id) { issues.push({ row: i, message: 'No serial ID' }); return; }
-    if (seen.has(id)) { issues.push({ row: i, message: 'Duplicate serial ID ' + id }); return; }
-    seen.add(id);
-
-    const name = get(row, 'name');
-    const location = get(row, 'location');
-    let holder = stateFor(location) || stateFor(name);
-    if (!holder && name) holder = isLocker(name) ? addHolder(name, 'Locker') : addHolder(name, 'Person');
-    if (!holder && isLocker(location)) holder = addHolder(location, 'Locker');
-
-    const kit = get(row, 'kit');
-    if (kit && (config.kitProblemWords || []).some(w => hasWord_(kit, w))) kitProblems++;
-
-    items.push({
-      id: id,
-      type: config.defaultType,
-      model: get(row, 'model'),
-      kit: kit,
-      notes: get(row, 'notes'),
-      history: get(row, 'history'),
-      retired: holder === 'Retired',
-    });
-    if (holder) {
-      seeds.push({ id: id, holder: holder });
-    } else {
-      issues.push({ row: i, message: 'Can\'t tell who has it: name is empty and location "' + location +
-        '" is not a locker or state. Add a name, or add the location word to CONFIG.' });
-    }
-  });
-  return { items: items, seeds: seeds, issues: issues, newHolders: newHolders, kitProblems: kitProblems };
-}
-
-// ---------------------------------------------------------------------------
-// Sync: Items/Holders to the form dropdowns, and rebuild Status rows
+// Refresh Status: one row per item, retired ones kept (greyed by formatting)
 // ---------------------------------------------------------------------------
 // Menu entry. Public functions can be called from the borrower page (which runs
 // as the owner for anyone), so this checks the caller is the owner or an admin.
-function syncAll() {
-  if (!isAdmin_(ss_(), currentEmail_())) throw new Error('Only the owner or an admin can sync.');
-  syncAll_(false);
+function refreshStatus() {
+  if (!isAdmin_(ss_(), currentEmail_())) throw new Error('Only the owner or an admin can refresh Status.');
+  const n = refreshStatus_();
+  SpreadsheetApp.getUi().alert('Status refreshed: ' + n + ' rows.');
 }
 
-function syncAll_(quiet) {
+function refreshStatus_() {
   const ss = ss_();
-  const form = getForm_();
-  if (!form) { SpreadsheetApp.getUi().alert('Run Set up first.'); return; }
   const itemsSheet = ss.getSheetByName(SHEETS.items);
   const status = ss.getSheetByName(SHEETS.status);
 
@@ -534,20 +270,9 @@ function syncAll_(quiet) {
     }
   });
   if (changed) itemsSheet.getRange(2, 1, items.length, ITEMS_HEADERS.length).setValues(items);
-  // Rows you add by hand on Items get a Retired checkbox too
+  // Rows added by hand on Items get a Retired checkbox too
   if (items.length) setCheckboxes_(itemsSheet.getRange(2, IT.retired + 1, itemsSheet.getLastRow() - 1, 1));
 
-  // Form dropdowns: no retired items, no admin-only types, no admin-only states
-  const onForm = items.filter(r => r[IT.retired] !== true && !isAdminOnlyType_(r[IT.type]))
-    .map(r => String(r[IT.id]));
-  const itemQ = form.getItemById(Number(prop_('itemQId'))).asListItem();
-  itemQ.setChoiceValues(onForm.length ? onForm : ['(no items yet)']);
-
-  const holderChoices = formHolderChoices_(readHolders_(ss));
-  const holderQ = form.getItemById(Number(prop_('holderQId'))).asListItem();
-  holderQ.setChoiceValues(holderChoices);
-
-  // Status rows: one per item, retired ones kept (greyed by formatting)
   const n = items.length;
   const maxRows = status.getMaxRows();
   if (maxRows > 1) {
@@ -559,18 +284,7 @@ function syncAll_(quiet) {
     status.getRange(2, 1, n, STATUS_HEADERS.length).setValues(rows);
     setCheckboxes_(status.getRange(2, COL_VERIFIED, n, 1));
   }
-
-  if (quiet !== true) {
-    SpreadsheetApp.getUi().alert('Synced ' + onForm.length + ' items and ' +
-      holderChoices.length + ' holder options to the form. Status has ' + n + ' rows.');
-  }
-}
-
-function formHolderChoices_(holders) {
-  const adminStates = new Set(ADMIN_STATES.map(normalise_));
-  const byKind = k => holders.filter(h => h.kind === k && !adminStates.has(normalise_(h.name))).map(h => h.name);
-  const people = byKind('Person').sort((a, b) => a.localeCompare(b));
-  return unique_(byKind('Locker').concat(people, STATES));
+  return n;
 }
 
 function statusRow_(item, row, lastVerified) {
@@ -718,7 +432,7 @@ function logMove(move) {
     appendAdminLog_(ss, id, holder, parseDay_(move.when), clean_(move.note));
     if (normalise_(holder) === 'retired') {
       SpreadsheetApp.flush();
-      syncAll_(true);
+      refreshStatus_();
     }
     return 'Logged: ' + id + ' is with ' + holder + '.';
   });
@@ -769,7 +483,7 @@ function saveItem(item) {
       sheet.getRange(rowNum, IT.model + 1, 1, 3).setValues([[clean_(item.model), clean_(item.kit), clean_(item.notes)]]);
     }
     SpreadsheetApp.flush();
-    syncAll_(true);
+    refreshStatus_();
     return (item.isNew ? 'Added ' : 'Saved ') + id + '.';
   });
 }
@@ -976,25 +690,20 @@ function logFromPage(move) {
 }
 
 function showLinks() {
-  const form = getForm_();
-  if (!form) { SpreadsheetApp.getUi().alert('Run Set up first.'); return; }
   const ss = ss_();
   // ScriptApp.getService().getUrl() can't be trusted here: for the owner it
   // usually returns the test (/dev) URL, not the deployment. So the real /exec
   // URL is saved once with "Set admin page URL".
-  const web = prop_('adminUrl') || '';
   const link = (label, url, missing) => '<b>' + label + '</b><br>' +
-    (url ? '<a target="_blank" href="' + url + '">' + url + '</a>' : '<i>' + missing + '</i>') + '<br><br>';
+    (url ? '<a target="_blank" href="' + escapeHtml_(url) + '">' + escapeHtml_(url) + '</a>' : '<i>' + missing + '</i>') + '<br><br>';
   const html = HtmlService.createHtmlOutput(
     '<div style="font-family:sans-serif;font-size:13px;line-height:1.6">' +
-    link('Form for borrowers', form.getPublishedUrl()) +
-    link('Admin page (bookmark this)', web,
-      'Not set yet. Copy the Web app URL from Deploy &gt; Manage deployments, then run Laptop tracker &gt; Set admin page URL.') +
-    link('Sticker address (printed on every QR)', prop_('stickerBase') || '',
+    link('Sticker site (what every QR code opens)', prop_('stickerBase') || '',
       'Not set yet: Laptop tracker &gt; Set sticker address.') +
-    link('Edit the form', form.getEditUrl()) +
+    link('Admin page (bookmark this)', prop_('adminUrl') || '',
+      'Not set yet. Copy the Web app URL from Deploy &gt; Manage deployments, then run Laptop tracker &gt; Set admin page URL.') +
     link('This sheet (share as view-only with the team)', ss.getUrl()) +
-    '</div>').setWidth(620).setHeight(340);
+    '</div>').setWidth(620).setHeight(260);
   SpreadsheetApp.getUi().showModalDialog(html, 'Links');
 }
 
@@ -1011,6 +720,69 @@ function setAdminUrl() {
   }
   setProp_('adminUrl', url);
   ui.alert('Saved. Show links will now use this URL.');
+}
+
+// ---------------------------------------------------------------------------
+// Retiring the Google Form (runs once, from Set up)
+// ---------------------------------------------------------------------------
+/**
+ * Moves the old form's responses into the Page log, closes the form and unlinks
+ * it from this sheet, then deletes the tabs earlier versions used (Responses,
+ * Confluence import, README). Returns null when there was nothing to do.
+ * Safe to rerun: each step checks whether it already happened.
+ */
+function retireGoogleForm_(ss) {
+  const formId = prop_('formId');
+  const resp = ss.getSheetByName(LEGACY_TABS.responses);
+  const leftovers = [LEGACY_TABS.import, LEGACY_TABS.guide].filter(n => ss.getSheetByName(n));
+  if (!formId && !resp && !leftovers.length) return null;
+
+  // 1. Copy every form response into the Page log, oldest first.
+  let moved = 0;
+  if (resp) {
+    const rows = readTable_(resp, 5);
+    const pageLog = ss.getSheetByName(SHEETS.pageLog);
+    const copied = formRowsToPageLog_(rows);
+    if (copied.length) {
+      const target = pageLog.getLastRow() + 1;
+      pageLog.getRange(target, 2, copied.length, 1).setNumberFormat('@');
+      pageLog.getRange(target, 1, copied.length, PAGE_LOG_HEADERS.length).setValues(copied);
+    }
+    moved = copied.length;
+  }
+
+  // 2. Close the form and unlink it, so nothing can write to the sheet through it.
+  if (formId) {
+    try {
+      const form = FormApp.openById(formId);
+      form.setAcceptingResponses(false)
+        .setCustomClosedFormMessage('This form is retired. Scan the QR sticker on the laptop to log a move.');
+      try { form.removeDestination(); } catch (e) { /* already unlinked */ }
+    } catch (e) {
+      // The form was deleted already: nothing to close.
+    }
+    setProp_('retiredFormId', formId);
+    ['formId', 'itemQId', 'holderQId', 'kitQId'].forEach(k => {
+      PropertiesService.getScriptProperties().deleteProperty(k);
+      try { PropertiesService.getDocumentProperties().deleteProperty(k); } catch (e) { /* no document properties */ }
+    });
+    SpreadsheetApp.flush();
+  }
+
+  // 3. Delete the old tabs. The Responses tab goes only after its rows are copied.
+  const removedTabs = [];
+  [LEGACY_TABS.responses, LEGACY_TABS.import, LEGACY_TABS.guide].forEach(name => {
+    const sh = ss.getSheetByName(name);
+    if (sh) { ss.deleteSheet(sh); removedTabs.push(name); }
+  });
+  return { moved: moved, removedTabs: removedTabs };
+}
+
+/** Form response rows [Timestamp, Item, Who, When, Kit note] as Page log rows. */
+function formRowsToPageLog_(rows) {
+  return rows
+    .filter(r => r[0] !== '' && clean_(r[1]) !== '' && clean_(r[2]) !== '')
+    .map(r => [r[0], clean_(r[1]), clean_(r[2]), r[3] || '', clean_(r[4]), FORM_MIGRATION_NAME]);
 }
 
 // ---------------------------------------------------------------------------
@@ -1042,12 +814,6 @@ function prop_(key) {
   return v;
 }
 function setProp_(key, value) { PropertiesService.getScriptProperties().setProperty(key, value); }
-
-function getForm_() {
-  const id = prop_('formId');
-  if (!id) return null;
-  try { return FormApp.openById(id); } catch (e) { return null; }
-}
 
 function currentEmail_() {
   try { return Session.getActiveUser().getEmail() || ''; } catch (e) { return ''; }
@@ -1104,14 +870,6 @@ function isAdminOnlyType_(type) {
   return CONFIG.adminOnlyTypes.map(normalise_).indexOf(normalise_(type)) >= 0;
 }
 
-function findResponseSheet_(ss, form) {
-  const id = form.getId();
-  return ss.getSheets().find(s => {
-    const url = s.getFormUrl();
-    return url && url.indexOf(id) >= 0;
-  }) || null;
-}
-
 // Creates the tab if needed. Headers are (re)written only while the tab has no
 // data; a tab with data whose headers don't match stops with an error, so a
 // script update can never shuffle your columns.
@@ -1162,12 +920,6 @@ function readHolders_(ss) {
     .map(r => ({ name: clean_(r[0]), kind: clean_(r[1]) || 'Person' }));
 }
 
-// Words match at the start of a word, so "rma" doesn't match "Norman".
-function hasWord_(text, word) {
-  return new RegExp('(^|[^a-z0-9])' + word.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-    .test(String(text).toLowerCase());
-}
-
 function colLetter_(n) {
   let s = '';
   while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); }
@@ -1184,7 +936,12 @@ function escapeHtml_(s) {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-// Lets the pure logic be tested outside Apps Script.
+// Lets the code be tested outside Apps Script (see tests/). Apps Script ignores this.
 if (typeof module !== 'undefined') {
-  module.exports = { buildImport, CONFIG, statusRow_, colLetter_, formHolderChoices_, LOG_FORMULA_ };
+  module.exports = {
+    CONFIG, SHEETS, LEGACY_TABS, ITEMS_HEADERS, STATUS_HEADERS, PAGE_LOG_HEADERS, ADMIN_LOG_HEADERS, LOG_HEADERS,
+    LOG_FORMULA_, statusRow_, colLetter_, labelUrl_, formRowsToPageLog_, parseDay_,
+    getBorrowView, logFromPage, getAdminData, getHistory, logMove, verifyItems, saveItem,
+    retireGoogleForm_, refreshStatus_, doGet, dailyBackup,
+  };
 }

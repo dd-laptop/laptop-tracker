@@ -4,13 +4,29 @@ Tracks who has each of the team's shared laptops, SSDs and accessories. The data
 
 ```
 apps-script/   The Apps Script project bound to the sheet
-  Code.js        menu, setup, import, sync, backups, admin + borrower backends (shows as Code.gs in the editor)
+  Code.js        menu, setup, Status refresh, labels, backups, admin + borrower backends (Code.gs in the editor)
   Admin.html     admin page: search, log moves, verify lockers, add/edit/retire items
   Borrow.html    borrower page: what people see when they scan a sticker
 site/          Sticker forwarding page, published to GitHub Pages
-tools/         Offline helpers (Confluence table converter, used once for the import)
-.github/       Workflows: publish the sticker page; push code to Apps Script (manual)
+tests/         Server tests (Node, fake Apps Script) and page tests (Playwright, mocked backend)
+.github/       Workflows: tests; publish the sticker page; push code to Apps Script (manual)
 ```
+
+Every move is logged through a web page: borrowers use the sticker link, admins use the admin page. The Google Form used before is retired: Set up copied its responses into the Page log, closed it and unlinked it.
+
+## Sheet tabs
+
+| Tab | What it holds | Who edits |
+|---|---|---|
+| Status | One row per item: who has it, since when, kit note, Verified, Last verified | Built by the script; admins tick Verified |
+| Items | Master list: serial, type, model, kit, notes, legacy history, retired | Owner and admins |
+| Holders | People, lockers and states that can hold an item | Owner and admins |
+| Page log | Moves logged from the borrower page (and the old Google Form's entries) | Written by the script |
+| Admin log | Moves logged from the admin page, with the admin's email | Written by the script |
+| Seed | Starting positions from the one-off Confluence import | Owner only |
+| Log (hidden) | Seed, Admin log and Page log combined; Status reads from it | Formula only |
+| Labels | Rows for the Niimbot printer, rebuilt by "Make labels" | Built by the script |
+| Settings | Admin emails | Owner only |
 
 ## How the pieces connect
 
@@ -46,6 +62,16 @@ The borrower address is kept out of the repo, but it isn't truly secret: the pub
    clasp pull                       # fetches appsscript.json; commit it
    ```
    Also turn on the Apps Script API for that account: https://script.google.com/home/usersettings
+
+## Tests
+
+```
+node --test tests/*.test.js                     # server code against a fake Apps Script
+pip install pytest playwright && playwright install chromium
+python -m pytest tests/ui -q                    # both pages in a real browser, mocked backend
+```
+
+The **Tests** workflow runs both on every push. The fake models cell values but doesn't evaluate formulas, so after a change to the Log or Status formulas, also check the live sheet.
 
 ## Making a change
 
