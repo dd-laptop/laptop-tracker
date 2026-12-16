@@ -1,0 +1,52 @@
+# Publishes site/ (the sticker forwarding page) to GitHub Pages at
+# https://dd-laptop.github.io/laptop-tracker/
+#
+# The borrower page's /exec address comes from the repository secret
+# BORROWER_URL, so it never sits in the repo or its history. To move the
+# borrower page later: update the secret, then run this workflow
+# (Actions > Publish sticker page > Run workflow). Printed stickers keep working.
+name: Publish sticker page
+
+on:
+  push:
+    branches: [main]
+    paths: ['site/**', '.github/workflows/pages.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fill in the borrower page address
+        env:
+          BORROWER_URL: ${{ secrets.BORROWER_URL }}
+        run: |
+          if [[ ! "$BORROWER_URL" =~ ^https://script\.google\.com/[A-Za-z0-9/_.-]+/exec$ ]]; then
+            echo "::error::Set the BORROWER_URL secret to the borrower deployment's /exec address (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+          mkdir -p _site
+          cp -r site/. _site/
+          sed -i "s|__BORROWER_URL__|${BORROWER_URL}|" _site/index.html
+          grep -q "__BORROWER_URL__" _site/index.html && { echo "::error::Placeholder not replaced"; exit 1; } || true
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4

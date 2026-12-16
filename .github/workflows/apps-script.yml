@@ -1,0 +1,40 @@
+# Pushes apps-script/ to the live Apps Script project with clasp.
+# Manual only (Actions > Push Apps Script > Run workflow), because a push changes
+# what the test deployment runs straight away. It does NOT create new versions of
+# the two web app deployments: do that by hand in the Apps Script editor
+# (Deploy > Manage deployments), where you can check each one's "Execute as".
+#
+# Secrets needed (Settings > Secrets and variables > Actions):
+#   SCRIPT_ID     the Script ID from Apps Script > Project Settings
+#   CLASPRC_JSON  the contents of ~/.clasprc.json after `clasp login`
+#                 (a Google refresh token: treat it like a password)
+name: Push Apps Script
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type "push" to overwrite the live Apps Script code with this branch'
+        required: true
+
+jobs:
+  push:
+    if: ${{ inputs.confirm == 'push' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install -g @google/clasp@2
+      - name: Write clasp credentials and project file
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          SCRIPT_ID: ${{ secrets.SCRIPT_ID }}
+        run: |
+          test -n "$CLASPRC_JSON" && test -n "$SCRIPT_ID" || { echo "::error::Set the SCRIPT_ID and CLASPRC_JSON secrets."; exit 1; }
+          printf '%s' "$CLASPRC_JSON" > ~/.clasprc.json
+          printf '{"scriptId":"%s","rootDir":"apps-script"}' "$SCRIPT_ID" > .clasp.json
+      - name: Check the manifest is in the repo
+        run: test -f apps-script/appsscript.json || { echo "::error::Run 'clasp pull' once and commit apps-script/appsscript.json first."; exit 1; }
+      - run: clasp push --force
