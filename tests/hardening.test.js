@@ -319,3 +319,32 @@ test('holders typed in any case are logged with one spelling, states included', 
   page.globals.logFromPage({ id: '7A6BC33', holder: 'out FOR repair' });
   assert.equal(lastRow(page.ss, 'Page log')[2], 'Out for repair');
 });
+
+test('retire: a form that refuses setAcceptingResponses ("Invalid data updating form") is unpublished instead', () => {
+  const env = fixture({ user: OWNER, scriptProps: { formId: 'F1' } });
+  const form = addForm(env.state, 'F1');
+  form.published = true;
+  form.setAcceptingResponses = () => { throw new Error('Invalid data updating form.'); };
+  form.setCustomClosedFormMessage = () => { throw new Error('Invalid data updating form.'); };
+  form.isPublished = function () { return this.published; };
+  form.setPublished = function (v) { this.published = v; return this; };
+  env.ss.addSheet('Responses', [['T', 'Item', 'Who', 'When', 'Note'], [D('2026-12-13T10:00:00'), 'PF00A0B1', 'Morgan', '', '']]);
+  const res = env.api.retireGoogleForm_(env.ss);
+  assert.equal(form.published, false);
+  assert.equal(res.formClosed, true, res.formProblem);
+  assert.equal(env.ss.getSheetByName('Responses'), null);
+  assert.equal(pageRows(env).length, 1);
+});
+
+test('retire: if neither closing nor unpublishing works, the form stays on record', () => {
+  const env = fixture({ user: OWNER, scriptProps: { formId: 'F1' } });
+  const form = addForm(env.state, 'F1');
+  form.setAcceptingResponses = () => { throw new Error('Invalid data updating form.'); };
+  form.isPublished = () => true;
+  form.setPublished = () => { throw new Error('nope'); };
+  env.ss.addSheet('Responses', [['T', 'Item', 'Who', 'When', 'Note']]);
+  const res = env.api.retireGoogleForm_(env.ss);
+  assert.equal(res.formClosed, false);
+  assert.match(res.formProblem, /Invalid data updating form/);
+  assert.equal(env.scriptProps.getProperty('formId'), 'F1');
+});

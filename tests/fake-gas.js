@@ -271,6 +271,7 @@ function addForm(state, id) {
     accepting: true, closedMessage: '', linked: true,
     setAcceptingResponses(v) { this.accepting = v; return this; },
     setCustomClosedFormMessage(m) { this.closedMessage = m; return this; },
+    isAcceptingResponses() { return this.accepting; },
     removeDestination() { this.linked = false; return this; },
   };
   state.forms[id] = form;

@@ -820,8 +820,7 @@ function retireGoogleForm_(ss) {
     }
     if (form) {
       try {
-        form.setAcceptingResponses(false)
-          .setCustomClosedFormMessage('This form is retired. Scan the QR sticker on the laptop to log a move.');
+        closeForm_(form);
         result.formClosed = true;
       } catch (e) {
         result.formProblem = 'The form could not be closed (' + (e && e.message) + '). Close it by hand in Google Forms.';
@@ -876,6 +875,24 @@ function retireGoogleForm_(ss) {
 
 function formIsTrashed_(id) {
   try { return DriveApp.getFileById(id).isTrashed(); } catch (e) { return false; }
+}
+
+/**
+ * Stops the form taking responses. Forms that use Google's newer publish
+ * settings can refuse setAcceptingResponses ("Invalid data updating form"),
+ * so unpublishing is the fallback. The closed message is a nicety and may fail.
+ * Throws unless the form is confirmed closed.
+ */
+function closeForm_(form) {
+  let err = null;
+  try { form.setAcceptingResponses(false); } catch (e) { err = e; }
+  const published = () => (typeof form.isPublished === 'function' ? form.isPublished() : true);
+  const accepting = () => { try { return form.isAcceptingResponses(); } catch (e) { return true; } };
+  if ((err || accepting()) && typeof form.setPublished === 'function' && published()) {
+    try { form.setPublished(false); err = null; } catch (e) { err = err || e; }
+  }
+  if (published() && accepting()) throw err || new Error('the form still accepts responses');
+  try { form.setCustomClosedFormMessage('This form is retired. Scan the QR sticker on the laptop to log a move.'); } catch (e) { /* optional */ }
 }
 
 function formRowKey_(t, id, who) {
