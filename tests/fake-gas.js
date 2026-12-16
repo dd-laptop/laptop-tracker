@@ -14,6 +14,24 @@ function colToNum(letters) {
 }
 
 function pad(n) { return String(n).padStart(2, '0'); }
+
+// Wall-clock parts of an instant in a time zone, and the reverse.
+function partsIn(date, tz) {
+  const f = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const o = {};
+  f.formatToParts(date).forEach(p => { if (p.type !== 'literal') o[p.type] = Number(p.value); });
+  return { y: o.year, mo: o.month, d: o.day, h: o.hour, mi: o.minute, s: o.second, ms: date.getUTCMilliseconds() };
+}
+function instantFor(p, tz) {
+  // Find the instant whose wall clock in tz equals p (two passes handle DST edges)
+  let guess = Date.UTC(p.y, p.mo - 1, p.d, p.h || 0, p.mi || 0, p.s || 0, p.ms || 0);
+  for (let i = 0; i < 2; i++) {
+    const q = partsIn(new Date(guess), tz);
+    const seen = Date.UTC(q.y, q.mo - 1, q.d, q.h, q.mi, q.s, p.ms || 0);
+    guess += Date.UTC(p.y, p.mo - 1, p.d, p.h || 0, p.mi || 0, p.s || 0, p.ms || 0) - seen;
+  }
+  return new Date(guess);
+}
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 function display(v) {
   if (v instanceof Date) return v.getDate() + ' ' + MONTHS[v.getMonth()] + ' ' + v.getFullYear() + ' ' + v.getHours() + ':' + pad(v.getMinutes());
@@ -70,15 +88,23 @@ class FakeSheet {
     this.maxRows = Math.max(1000, this.data.length);
     this.maxCols = 26;
     this.hidden = false;
+    this.formulas = new Set();
   }
   _get(r, c) { const row = this.data[r - 1]; return row && row[c - 1] !== undefined ? row[c - 1] : ''; }
   _set(r, c, v) {
     while (this.data.length < r) this.data.push([]);
     const row = this.data[r - 1];
     while (row.length < c) row.push('');
+    const key = r + ',' + c;
+    // Like Sheets: a string starting with '=' becomes a formula; a leading
+    // apostrophe forces plain text and is not stored.
+    if (typeof v === 'string' && v.startsWith("'")) { v = v.slice(1); this.formulas.delete(key); }
+    else if (typeof v === 'string' && v.startsWith('=')) this.formulas.add(key);
+    else this.formulas.delete(key);
     row[c - 1] = v;
     if (r > this.maxRows) this.maxRows = r;
   }
+  isFormula(r, c) { return this.formulas.has(r + ',' + c); }
   getName() { return this.name; }
   setName(n) { this.name = n; return this; }
   getLastRow() {
@@ -111,12 +137,13 @@ class FakeSheet {
   setFrozenRows() { return this; }
   setColumnWidth() { return this; }
   hideSheet() { this.hidden = true; return this; }
+  clear() { this.data = []; this.formulas = new Set(); return this; }
   setConditionalFormatRules() { return this; }
   getFormUrl() { return null; }
 }
 
 class FakeSpreadsheet {
-  constructor() { this.sheets = []; this.id = 'SHEET_ID'; this.owner = 'owner@example.com'; this.editors = []; }
+  constructor() { this.sheets = []; this.id = 'SHEET_ID'; this.owner = 'owner@example.com'; this.editors = []; this.tz = 'Asia/Singapore'; }
   addSheet(name, rows) { const s = new FakeSheet(this, name, rows); this.sheets.push(s); return s; }
   getSheetByName(n) { return this.sheets.find(s => s.name === n) || null; }
   getSheets() { return this.sheets.slice(); }
@@ -129,7 +156,15 @@ class FakeSpreadsheet {
   addEditors(list) { this.editors.push(...list); return this; }
   setActiveSheet() { return this; }
   moveActiveSheet() { return this; }
-  getSpreadsheetTimeZone() { return 'Asia/Singapore'; }
+  getSpreadsheetTimeZone() { return this.tz; }
+  // Like Sheets: stored clock readings stay the same, so every stored moment shifts.
+  setSpreadsheetTimeZone(tz) {
+    const from = this.tz;
+    this.sheets.forEach(sh => sh.data.forEach(row => row.forEach((v, i) => {
+      if (v instanceof Date) row[i] = instantFor(partsIn(v, from), tz);
+    })));
+    this.tz = tz;
+  }
 }
 
 function makeProps(initial) {
@@ -191,7 +226,9 @@ function loadCode(opts) {
     },
     FormApp: {
       openById: id => {
-        if (!state.forms[id]) throw new Error('No form ' + id);
+        if (state.formErrors && state.formErrors[id]) throw new Error(state.formErrors[id]);
+        // Apps Script's message for a form that no longer exists
+        if (!state.forms[id]) throw new Error('No item with the given ID could be found, or you do not have permission to access it.');
         return state.forms[id];
       },
     },
@@ -208,7 +245,18 @@ function loadCode(opts) {
     },
     DriveApp: {},
     UrlFetchApp: { fetch: () => { throw new Error('network disabled in tests'); } },
-    Utilities: { formatDate: d => d.toISOString() },
+    Utilities: {
+      formatDate: (d, tz, fmt) => {
+        const p = partsIn(d, tz || 'UTC');
+        if (fmt === 'yyyy-MM-dd') return p.y + '-' + pad(p.mo) + '-' + pad(p.d);
+        return p.y + '-' + pad(p.mo) + '-' + pad(p.d) + ' ' + pad(p.h) + pad(p.mi);
+      },
+      parseDate: (str, tz, fmt) => {
+        if (fmt !== 'yyyy-MM-dd') throw new Error('fake parseDate supports yyyy-MM-dd only');
+        const [y, mo, d] = str.split('-').map(Number);
+        return instantFor({ y, mo, d, h: 0, mi: 0, s: 0, ms: 0 }, tz);
+      },
+    },
   };
   // Share Date with the tests so dates compare as they would in Apps Script (one runtime).
   const sandbox = Object.assign({ module: { exports: {} }, Date }, globals);
@@ -229,4 +277,4 @@ function addForm(state, id) {
   return form;
 }
 
-module.exports = { loadCode, addForm, display };
+module.exports = { loadCode, addForm, display, partsIn, instantFor };
