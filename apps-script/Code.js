@@ -146,10 +146,19 @@ function setup() {
   // Free-text columns are plain text, so nothing typed into them can become a formula.
   [pageLog, adminLog].forEach(sh => { sh.getRange('B:C').setNumberFormat('@'); sh.getRange('E:F').setNumberFormat('@'); });
 
-  // One-time move off the Google Form and removal of old tabs (no-op afterwards)
-  const retired = retireGoogleForm_(ss);
-  // One-time switch to CONFIG.timeZone, keeping every recorded moment the same
-  const zone = fixTimeZone_(ss);
+  // Hold the save lock so a borrower saving at the same moment waits instead of
+  // landing in the middle of the copy or the time zone switch.
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw new Error('Someone is saving right now. Run Set up again in a minute.');
+  let retired, zone;
+  try {
+    // One-time move off the Google Form and removal of old tabs (no-op afterwards)
+    retired = retireGoogleForm_(ss);
+    // One-time switch to CONFIG.timeZone, keeping every recorded moment the same
+    zone = fixTimeZone_(ss);
+  } finally {
+    lock.releaseLock();
+  }
 
   // Log (hidden): every movement from Seed, Admin log and Page log
   // Log holds only a formula's output, so it is rebuilt from scratch every time
@@ -456,10 +465,9 @@ function logMove(move) {
     const holders = readHolders_(ss);
     const valid = new Set(holders.map(h => normalise_(h.name)).concat(STATES.concat(ADMIN_STATES).map(normalise_)));
     if (!valid.has(normalise_(holder))) throw new Error('"' + holder + '" is not on the Holders tab.');
-    const canonical = holders.find(h => normalise_(h.name) === normalise_(holder));
     const when = parseDay_(move.when, ss);
     if (when && when.getTime() > Date.now()) throw new Error('The move date can\'t be in the future.');
-    appendAdminLog_(ss, storedId, canonical ? canonical.name : holder, when, move.note);
+    appendAdminLog_(ss, storedId, canonicalHolder_(holders, holder), when, move.note);
     if (normalise_(holder) === 'retired') {
       SpreadsheetApp.flush();
       refreshStatus_();
@@ -521,7 +529,7 @@ function saveItem(item) {
       const target = sheet.getLastRow() + 1;
       sheet.getRange(target, IT.id + 1).setNumberFormat('@');
       sheet.getRange(target, 1, 1, ITEMS_HEADERS.length).setValues([row]);
-      if (start) appendAdminLog_(ss, id, start, '', 'Added');
+      if (start) appendAdminLog_(ss, id, canonicalHolder_(readHolders_(ss), start), '', 'Added');
     } else {
       sheet.getRange(rowNum, IT.type + 1).setValue(safeText_(item.type, 40) || CONFIG.defaultType);
       sheet.getRange(rowNum, IT.model + 1, 1, 3).setValues([[safeText_(item.model, 200), safeText_(item.kit, 1000), safeText_(item.notes, 1000)]]);
@@ -717,7 +725,7 @@ function logFromPage(move) {
   const allowed = new Set(holders.filter(h => h.kind === 'Person' || h.kind === 'Locker').map(h => normalise_(h.name))
     .concat(PAGE_STATES.map(normalise_)));
   if (!allowed.has(normalise_(holder))) throw new Error('"' + holder + '" isn\'t on the list. Ask an admin to add them.');
-  const canonical = holders.find(h => normalise_(h.name) === normalise_(holder));
+  const holderName = canonicalHolder_(holders, holder);
   const when = parseDay_(move.when, ss);
   if (when && when.getTime() > Date.now()) throw new Error('The move date can\'t be in the future.');
 
@@ -729,13 +737,13 @@ function logFromPage(move) {
     sheet.getRange(target, 2).setNumberFormat('@');
     sheet.getRange(target, 1, 1, PAGE_LOG_HEADERS.length).setValues([[
       // the serial exactly as stored on Items, so the Status formulas match it
-      new Date(), asText_(r[IT.id]), canonical ? canonical.name : holder, when || '',
+      new Date(), asText_(r[IT.id]), holderName, when || '',
       safeText_(move.note, 300), safeText_(move.name, 80),
     ]]);
   } finally {
     lock.releaseLock();
   }
-  return { holder: canonical ? canonical.name : holder };
+  return { holder: holderName };
 }
 
 function showLinks() {
@@ -905,6 +913,14 @@ function formRowsToPageLog_(rows) {
  */
 function fixTimeZone_(ss) {
   const to = CONFIG.timeZone;
+  const props = PropertiesService.getScriptProperties();
+  const pending = readChunks_(props, TZ_PENDING);
+  if (pending) {
+    // A previous run switched the zone but didn't finish writing back: finish it.
+    writeZonePlan_(ss, pending);
+    clearChunks_(props, TZ_PENDING);
+    return { from: pending.from, to: pending.to, resumed: true };
+  }
   const from = ss.getSpreadsheetTimeZone();
   if (!to || from === to) return null;
   const plan = [
@@ -912,21 +928,84 @@ function fixTimeZone_(ss) {
     [SHEETS.pageLog, 1, false], [SHEETS.pageLog, 4, true],
     [SHEETS.adminLog, 1, false], [SHEETS.adminLog, 4, true],
     [SHEETS.status, COL_LAST_VERIFIED, false],
+    // only still here if the form couldn't be retired; keeps the copy check working
+    [LEGACY_TABS.responses, 1, false], [LEGACY_TABS.responses, 4, true],
   ];
-  const saved = plan.map(([name, col, isDay]) => {
+  const cols = [];
+  plan.forEach(([name, col, isDay]) => {
     const sh = ss.getSheetByName(name);
-    if (!sh || sh.getLastRow() < 2) return null;
-    const range = sh.getRange(2, col, sh.getLastRow() - 1, 1);
-    const values = range.getValues().map(r => [r[0] instanceof Date && isDay ? Utilities.formatDate(r[0], from, 'yyyy-MM-dd') : r[0]]);
-    return { range: range, values: values, isDay: isDay };
+    if (!sh || sh.getLastRow() < 2) return;
+    const values = sh.getRange(2, col, sh.getLastRow() - 1, 1).getValues().map(r => {
+      const v = r[0];
+      if (!(v instanceof Date)) return { v: v };
+      return isDay ? { d: Utilities.formatDate(v, from, 'yyyy-MM-dd') } : { t: v.getTime() };
+    });
+    cols.push({ sheet: name, col: col, values: values });
   });
+  const job = { from: from, to: to, cols: cols };
+  // Saved before the switch, so an interrupted run can be finished by running Set up again.
+  writeChunks_(props, TZ_PENDING, job);
   ss.setSpreadsheetTimeZone(to);
   SpreadsheetApp.flush();
-  saved.forEach(p => {
-    if (!p) return;
-    p.range.setValues(p.values.map(r => [p.isDay && /^\d{4}-\d{2}-\d{2}$/.test(String(r[0])) ? Utilities.parseDate(r[0], to, 'yyyy-MM-dd') : r[0]]));
-  });
+  writeZonePlan_(ss, job);
+  clearChunks_(props, TZ_PENDING);
   return { from: from, to: to };
+}
+
+function writeZonePlan_(ss, job) {
+  let check = null;
+  job.cols.forEach(c => {
+    const sh = ss.getSheetByName(c.sheet);
+    if (!sh || !c.values.length) return;
+    const range = sh.getRange(2, c.col, c.values.length, 1);
+    range.setValues(c.values.map(x => [
+      x.t != null ? new Date(x.t) : x.d != null ? Utilities.parseDate(x.d, job.to, 'yyyy-MM-dd') : x.v,
+    ]));
+    if (!check) {
+      const i = c.values.findIndex(x => x.t != null);
+      if (i >= 0) check = { sh: sh, row: i + 2, col: c.col, t: c.values[i].t };
+    }
+  });
+  if (check) {
+    SpreadsheetApp.flush();
+    const back = check.sh.getRange(check.row, check.col).getValue();
+    if (!(back instanceof Date) || back.getTime() !== check.t) {
+      throw new Error('The time zone change did not keep the recorded times. Run Set up again to finish it. ' +
+        'If this keeps happening, restore the backup taken before Set up.');
+    }
+  }
+}
+
+// Script properties hold at most 9 KB per value, so larger values are split.
+const TZ_PENDING = 'tzPending';
+function writeChunks_(props, key, obj) {
+  clearChunks_(props, key);
+  const text = JSON.stringify(obj);
+  const size = 8000;
+  const n = Math.ceil(text.length / size) || 1;
+  for (let i = 0; i < n; i++) props.setProperty(key + '_' + i, text.slice(i * size, (i + 1) * size));
+  props.setProperty(key, String(n));
+}
+function readChunks_(props, key) {
+  const n = Number(props.getProperty(key));
+  if (!n) return null;
+  let text = '';
+  for (let i = 0; i < n; i++) text += props.getProperty(key + '_' + i) || '';
+  return JSON.parse(text);
+}
+function clearChunks_(props, key) {
+  const n = Number(props.getProperty(key)) || 0;
+  for (let i = 0; i < n; i++) props.deleteProperty(key + '_' + i);
+  props.deleteProperty(key);
+}
+
+/** The Holders (or state) spelling of a name typed in any letter case. */
+function canonicalHolder_(holders, name) {
+  const n = normalise_(name);
+  const h = holders.find(x => normalise_(x.name) === n);
+  if (h) return h.name;
+  const st = STATES.concat(ADMIN_STATES, typeof PAGE_STATES === 'undefined' ? [] : PAGE_STATES).find(x => normalise_(x) === n);
+  return st || clean_(name);
 }
 
 // ---------------------------------------------------------------------------
