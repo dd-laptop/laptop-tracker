@@ -1,51 +1,9 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { loadCode, addForm } = require('./fake-gas');
+const { addForm, partsIn } = require('./fake-gas');
 
-const OWNER = 'owner@example.com';
-const ADMIN = 'admin@example.com';
-const D = (s) => new Date(s);
-
-/** A sheet laid out the way Set up leaves it, with a few items. */
-function fixture(opts) {
-  const env = loadCode(opts);
-  const { api, ss } = env;
-  ss.addSheet('Items', [api.ITEMS_HEADERS,
-    ['PF00A0B1', 'Laptop', 'Lenovo ThinkPad P16 Gen 3', 'Mouse, Charger', '', '', false],
-    ['7A6BC33', 'Laptop', 'Dell Precision 7740', 'Bag', 'Internet laptop', 'Returned by Sam', false],
-    ['S00AAA0B000001', 'SSD', 'Samsung 1TB', '', 'In 7A6BC33', '', false],
-    ['OLD1', 'Laptop', 'ThinkPad T480', '', '', '', true],
-  ]);
-  ss.addSheet('Holders', [['Name', 'Kind'],
-    ['Lee Example', 'Person'], ['Morgan', 'Person'], ['Taylor Example', 'Person'],
-    ['Lab A', 'Locker'], ['Lab B', 'Locker'],
-    ['Out for repair', 'State'], ['Missing', 'State'], ['Retired', 'State'], ['In a laptop', 'State'],
-  ]);
-  // What the Status formulas would show
-  ss.addSheet('Status', [api.STATUS_HEADERS,
-    ['PF00A0B1', 'Lenovo ThinkPad P16 Gen 3', 'Mouse, Charger', '', 'Lee Example', D('2026-12-14T10:00:00'), '', false, ''],
-    ['7A6BC33', 'Dell Precision 7740', 'Bag', 'Internet laptop', 'Lab A', D('2026-12-07T00:47:00'), 'charger missing (8 Dec)', false, D('2026-12-10T09:00:00')],
-    ['S00AAA0B000001', 'Samsung 1TB', '', 'In 7A6BC33', 'In a laptop', D('2026-12-07T00:47:00'), '', false, ''],
-    ['OLD1', 'ThinkPad T480', '', '', 'Retired', D('2026-01-01T09:00:00'), '', false, ''],
-  ]);
-  // What the Log formula would show: Item, Holder, Effective, Kit note, Source, By
-  const logRows = [api.LOG_HEADERS,
-    ['PF00A0B1', 'Lab A', D('2026-12-07T00:47:00'), '', 'Import', ''],
-    ['7A6BC33', 'Lab A', D('2026-12-07T00:47:00'), '', 'Import', ''],
-    ['7A6BC33', 'Lab A', D('2026-12-08T12:00:00'), 'charger missing', 'Admin', ADMIN],
-    ['PF00A0B1', 'Lee Example', D('2026-12-14T10:00:00'), '', 'Page', 'Lee Example'],
-  ];
-  for (let i = 0; i < 12; i++) logRows.push(['7A6BC33', i % 2 ? 'Morgan' : 'Lab A', D(`2026-11-${String(i + 1).padStart(2, '0')}T09:00:00`), '', 'Page', 'Morgan']);
-  ss.addSheet('Log', logRows);
-  ss.addSheet('Page log', [api.PAGE_LOG_HEADERS]);
-  ss.addSheet('Admin log', [api.ADMIN_LOG_HEADERS]);
-  ss.addSheet('Settings', [['Admin emails'], [ADMIN]]);
-  ss.addSheet('Seed', [['Timestamp', 'Item', 'Who has it now?', 'When did it move?', 'Anything missing or damaged?']]);
-  return env;
-}
-
-const lastRow = (ss, tab) => { const s = ss.getSheetByName(tab); return s.data[s.getLastRow() - 1]; };
+const { OWNER, ADMIN, D, fixture, lastRow } = require('./fixture');
 
 // ---------------------------------------------------------------------------
 test('getBorrowView: a known item comes back with holder, kit note and at most 10 moves, newest first', () => {
@@ -102,7 +60,9 @@ test('logFromPage: returning to a locker, with a past date and a kit note', () =
   api.logFromPage({ id: '7A6BC33', holder: 'Lab B', when: '2026-12-01', note: 'charger missing', name: '' });
   const row = lastRow(ss, 'Page log');
   assert.equal(row[2], 'Lab B');
-  assert.ok(row[3] instanceof Date && row[3].getFullYear() === 2026 && row[3].getMonth() === 11 && row[3].getDate() === 1);
+  // stored as midnight on 1 Dec in the sheet's time zone, whatever the server's own zone is
+  assert.ok(row[3] instanceof Date);
+  assert.deepEqual(partsIn(row[3], ss.getSpreadsheetTimeZone()), { y: 2026, mo: 12, d: 1, h: 0, mi: 0, s: 0, ms: 0 });
   assert.equal(row[4], 'charger missing');
 });
 
@@ -123,7 +83,9 @@ test('logFromPage: rejects bad input with a clear message and writes nothing', (
     [{ id: 'PF00A0B1', holder: 'Someone New' }, /isn't on the list/],
     [{ id: 'OLD1', holder: 'Morgan' }, /retired/],
     [{ id: 'S00AAA0B000001', holder: 'Morgan' }, /Only admins move SSDs/],
-    [{ id: 'PF00A0B1', holder: 'Morgan', when: '2999-01-01' }, /future/],
+    [{ id: 'PF00A0B1', holder: 'Morgan', when: '2099-01-01' }, /future/],
+    [{ id: 'PF00A0B1', holder: 'Morgan', when: '2999-01-01' }, /isn't a valid date/],
+    [{ id: 'PF00A0B1', holder: 'Morgan', when: '2026-02-31' }, /isn't a valid date/],
     [null, /Choose who has it now/],
   ];
   for (const [move, re] of cases) assert.throws(() => api.logFromPage(move), re, JSON.stringify(move));
@@ -166,7 +128,7 @@ test('getAdminData: flags the owner and listed admins only', () => {
   assert.equal(fixture({ user: OWNER }).api.getAdminData().isAdmin, true);
   assert.equal(fixture({ user: ADMIN.toUpperCase() }).api.getAdminData().isAdmin, true);
   assert.equal(fixture({ user: 'stranger@example.com' }).api.getAdminData().isAdmin, false);
-  assert.equal(fixture({ user: '' }).api.getAdminData().isAdmin, false);
+  assert.throws(() => fixture({ user: '' }).api.getAdminData(), /signed in/);
 });
 
 test('logMove: an admin can use admin-only states and the move is recorded with their email', () => {
@@ -254,7 +216,8 @@ test('retireGoogleForm_: copies every response, closes and unlinks the form, del
 });
 
 test('retireGoogleForm_: works when the form was already deleted in Drive', () => {
-  const { api, ss, scriptProps } = fixture({ user: OWNER, scriptProps: { formId: 'GONE' } });
+  const { api, ss, scriptProps, globals } = fixture({ user: OWNER, scriptProps: { formId: 'GONE' } });
+  globals.DriveApp.getFileById = id => ({ isTrashed: () => id === 'GONE' });
   ss.addSheet('Responses', [['Timestamp', 'Item', 'Who', 'When', 'Note'], [D('2026-12-13T10:00:00'), 'PF00A0B1', 'Morgan', '', '']]);
   const res = api.retireGoogleForm_(ss);
   assert.equal(res.moved, 1);

@@ -223,7 +223,7 @@
       mode = (kindOf(h) === 'person' && h === pick.name) ? 'return' : 'take';
       renderItem();
     }, function (msg) {
-      $('app').innerHTML = '<h1 class="page-title">Can\'t load this item</h1><p class="lede">' + esc(msg) + '</p>' +
+      $('app').innerHTML = '<h1 class="page-title">' + (id ? 'Can\'t load this item' : 'Can\'t load the item list') + '</h1><p class="lede">' + esc(msg) + '</p>' +
         '<button class="primary" id="retry">Try again</button>';
       $('bar').hidden = true;
       $('retry').onclick = function () { location.reload(); };
@@ -377,11 +377,20 @@
     var go = $('go');
     go.disabled = true; go.textContent = 'Saving…';
     var me = mode === 'take' ? pick.name : rememberedName();
+    var answered = false;
+    // If the connection drops without an answer, let them try again instead of waiting forever
+    var timer = setTimeout(function () {
+      if (!answered) showErr('No answer from the server. Check your connection, then tap the button again.');
+    }, 30000);
     run('logFromPage', {
       id: view.item.id, holder: t, when: ($('when') || {}).value || '', note: ($('note') || {}).value || '', name: me || ''
     }, function (res) {
+      answered = true; clearTimeout(timer);
       if (mode === 'take') store(NAME_KEY, pick.name);
       renderDone(res.holder);
+    }, function (msg) {
+      answered = true; clearTimeout(timer);
+      showErr(msg);
     });
   }
 
@@ -402,7 +411,14 @@
   function renderSearch(notFound) {
     $('bar').hidden = true;
     var list = view && view.list;
-    if (!list) { run('getBorrowView', '', function (v) { view = v; renderSearch(notFound); }); return; }
+    if (!list) {
+      run('getBorrowView', '', function (v) { view = v; renderSearch(notFound); }, function (msg) {
+        $('app').innerHTML = '<h1 class="page-title">Can\'t load the item list</h1><p class="lede">' + esc(msg) + '</p>' +
+          '<button class="primary" id="retry">Try again</button>';
+        $('retry').onclick = function () { renderSearch(notFound); };
+      });
+      return;
+    }
     $('app').innerHTML = '<h1 class="page-title">Find an item</h1>' +
       '<p class="lede">' + (notFound ? 'There\'s no item called ' + esc(notFound) + '. Search by the serial on the laptop\'s own label.' :
         'Search by serial number or model.') + '</p>' +
@@ -415,7 +431,8 @@
       $('results').innerHTML = hits.length ? hits.map(function (x) {
         return '<button class="row result" data-id="' + esc(x.id) + '"><span class="label"><span>' + esc(x.id) + '</span>' +
           '<span class="sub">' + esc(x.model) + (x.holder ? ', ' + esc(kindOf(x.holder) === 'locker' ? 'in ' + x.holder : x.holder) : '') + '</span></span>' + ICON.chev + '</button>';
-      }).join('') : '<div class="row"><span class="label" style="color:var(--ink-2)">Nothing matches "' + esc(q.value) + '"</span></div>';
+      }).join('') : '<div class="row"><span class="label" style="color:var(--ink-2)">' +
+        (list.length ? 'Nothing matches "' + esc(q.value) + '"' : 'There are no items yet. Ask an admin to add them.') + '</span></div>';
       document.querySelectorAll('.result').forEach(function (b) {
         b.onclick = function () { $('app').innerHTML = ''; load(b.getAttribute('data-id')); };
       });

@@ -24,8 +24,9 @@
 
   var api = {
     getBorrowView: function (id) {
+      if (cfg.failSearch && !items[id]) throw new Error('Service unavailable');
       var base = { people: people, lockers: lockers, states: ['Out for repair'], clearedText: 'Kit complete' };
-      if (!items[id]) return Object.assign(base, { item: null, notFound: id, list: list });
+      if (!items[id]) return Object.assign(base, { item: null, notFound: id, list: cfg.emptyList ? [] : list });
       return Object.assign(base, { item: items[id], moves: [{ holder: items[id].holder, t: items[id].since, note: '', source: '' }] });
     },
     logFromPage: function (m) {
@@ -48,6 +49,7 @@
       if (name === 'withFailureHandler') return function (f) { return runner(ok, f); };
       return function (arg) {
         window.__calls.push([name, arg]);
+        if (cfg.hang && name === 'logFromPage') return;   // server never answers
         setTimeout(function () {
           try { var r = api[name](arg); ok && ok(r); } catch (e) { fail && fail(e); }
         }, 20);

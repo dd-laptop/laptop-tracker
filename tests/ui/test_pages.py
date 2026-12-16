@@ -206,3 +206,28 @@ def test_admin_escapes_hostile_text(browser):
     page.click("tr.row[data-id='XSS1'] td:nth-child(2)")
     page.wait_for_timeout(200)
     assert page.evaluate("window.__pwned") is None
+
+
+def test_empty_item_list_says_so(browser):
+    page = open_page(browser, BORROW, {"i": "", "emptyList": True})
+    page.wait_for_selector("#results")
+    assert "no items yet" in page.inner_text("#results")
+
+
+def test_search_load_failure_is_visible_with_retry(browser):
+    page = open_page(browser, BORROW, {"i": "", "failSearch": True})
+    page.wait_for_selector("#retry")
+    assert "Can't load the item list" in page.inner_text(".page-title")
+    assert "Service unavailable" in page.inner_text(".lede")
+
+
+def test_no_answer_from_server_lets_you_try_again(browser):
+    page = open_page(browser, BORROW, {"hang": True})
+    page.clock.install()
+    page.wait_for_selector("#nameSel")
+    page.select_option("#nameSel", "Morgan")
+    page.click("#go")
+    assert page.inner_text("#go") == "Saving…"
+    page.clock.run_for(31000)
+    assert "No answer from the server" in page.inner_text("#err")
+    assert not page.is_disabled("#go")
