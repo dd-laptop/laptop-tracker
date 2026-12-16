@@ -308,3 +308,14 @@ test('escapeHtml_ (used in the owner\'s Links dialog) escapes quotes too', () =>
   const { globals } = fixture();
   assert.equal(globals.escapeHtml_('"><img src=x onerror=1>\''), '&quot;&gt;&lt;img src=x onerror=1&gt;&#39;');
 });
+
+test('holders typed in any case are logged with one spelling, states included', () => {
+  const env = fixture({ user: ADMIN });
+  env.globals.logMove({ id: 'OLD1', holder: 'retired' });
+  env.globals.logMove({ id: 'PF00A0B1', holder: 'morgan' });
+  const log = env.ss.getSheetByName('Admin log').data.slice(-2).map(r => r[2]);
+  assert.deepEqual(log, ['Retired', 'Morgan']);
+  const page = anon();
+  page.globals.logFromPage({ id: '7A6BC33', holder: 'out FOR repair' });
+  assert.equal(lastRow(page.ss, 'Page log')[2], 'Out for repair');
+});
