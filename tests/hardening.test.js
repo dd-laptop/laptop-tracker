@@ -348,3 +348,36 @@ test('retire: if neither closing nor unpublishing works, the form stays on recor
   assert.match(res.formProblem, /Invalid data updating form/);
   assert.equal(env.scriptProps.getProperty('formId'), 'F1');
 });
+
+test('text that looks like a formula on Items stays text on Status and Labels', () => {
+  const env = fixture({ user: ADMIN });
+  env.globals.saveItem({ isNew: true, id: 'ZZ1', model: '-model', kit: '=1+1 test kit', notes: '@note' });
+  // and a row an admin typed straight into Items (stored as text by Sheets)
+  env.ss.getSheetByName('Items').data.push(['+ZZ2', 'Laptop', '=HYPERLINK("x")', '', '', '', false]);
+  env.api.refreshStatus_();
+  const st = env.ss.getSheetByName('Status');
+  [['ZZ1', '=1+1 test kit'], ['+ZZ2', '']].forEach(([id]) => {
+    const r = st.data.findIndex(x => x[0] === id) + 1;
+    assert.ok(r > 0, id + ' on Status');
+    for (const c of [1, 2, 3, 4]) assert.equal(st.isFormula(r, c), false, id + ' Status column ' + c);
+  });
+  assert.equal(st.data.find(x => x[0] === 'ZZ1')[2], '=1+1 test kit');
+  const owner = fixture({ user: OWNER, docProps: { stickerBase: 'https://x.test/' } });
+  owner.ss.getSheetByName('Items').data.push(['=ZZ3', 'Laptop', '=bad()', '', '', '', false]);
+  owner.globals.buildLabels();
+  const lab = owner.ss.getSheetByName('Labels');
+  const lr = lab.data.findIndex(x => x[0] === '=ZZ3') + 1;
+  assert.ok(lr > 0);
+  assert.equal(lab.isFormula(lr, 1), false);
+  assert.equal(lab.isFormula(lr, 2), false);
+});
+
+test('time zone write-back keeps text that looks like a formula as text', () => {
+  const env = fixture({ user: OWNER });
+  env.ss.tz = 'America/Los_Angeles';
+  env.ss.getSheetByName('Page log').data.push([D('2026-12-14T01:52:51Z'), 'PF69N3H1', 'Melissa', '=not a date', '', '']);
+  env.api.fixTimeZone_(env.ss);
+  const pl = env.ss.getSheetByName('Page log');
+  assert.equal(pl.isFormula(pl.data.length, 4), false);
+  assert.equal(pl.data[pl.data.length - 1][3], '=not a date');
+});

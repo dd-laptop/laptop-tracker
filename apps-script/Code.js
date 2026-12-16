@@ -314,10 +314,11 @@ function statusRow_(item, row, lastVerified) {
   // "Kit complete" on its own (or followed by punctuation) clears the note; "Kit completely missing" doesn't
   const cleared = '^' + CONFIG.kitClearedText.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/"/g, '""') + '([^a-z]|$)';
   const out = [];
-  out[ST.id] = String(item[IT.id]);
-  out[ST.model] = item[IT.model];
-  out[ST.kit] = item[IT.kit];
-  out[ST.notes] = item[IT.notes];
+  // Copied text is written with asText_, so an Items value like "=1+1" stays text here too
+  out[ST.id] = asText_(String(item[IT.id]));
+  out[ST.model] = keepText_(item[IT.model]);
+  out[ST.kit] = keepText_(item[IT.kit]);
+  out[ST.notes] = keepText_(item[IT.notes]);
   out[ST.holder] = '=IFERROR(INDEX(' + moves + ', 1, 1), "No record")';
   out[ST.since] = '=IFERROR(INDEX(' + moves + ', 1, 2), "")';
   out[ST.kitNote] = '=IFERROR(LET(f, ' + notes + ', n, TRIM(INDEX(f, 1, 2)), ' +
@@ -626,7 +627,7 @@ function buildLabels() {
 
   const rows = readTable_(ss.getSheetByName(SHEETS.items), ITEMS_HEADERS.length)
     .filter(r => r[IT.retired] !== true && !isAdminOnlyType_(r[IT.type]))
-    .map(r => [String(r[IT.id]), String(r[IT.model] || ''), labelUrl_(base, String(r[IT.id]))]);
+    .map(r => [asText_(String(r[IT.id])), asText_(String(r[IT.model] || '')), labelUrl_(base, String(r[IT.id]))]);
   rows.push(['(locker sign)', 'Scan to find an item', labelUrl_(base, '')]);
 
   let sheet = ss.getSheetByName(SHEETS.labels);
@@ -976,7 +977,7 @@ function writeZonePlan_(ss, job) {
     if (!sh || !c.values.length) return;
     const range = sh.getRange(2, c.col, c.values.length, 1);
     range.setValues(c.values.map(x => [
-      x.t != null ? new Date(x.t) : x.d != null ? Utilities.parseDate(x.d, job.to, 'yyyy-MM-dd') : x.v,
+      x.t != null ? new Date(x.t) : x.d != null ? Utilities.parseDate(x.d, job.to, 'yyyy-MM-dd') : keepText_(x.v),
     ]));
     if (!check) {
       const i = c.values.findIndex(x => x.t != null);
@@ -1129,6 +1130,9 @@ function safeText_(v, max) {
 }
 
 /** A value written exactly as it is (no tidying), but never as a formula. Used for serials copied from Items. */
+/** Rewrites a value read from a cell: text stays text, numbers and dates are untouched. */
+function keepText_(v) { return typeof v === 'string' ? asText_(v) : v; }
+
 function asText_(v) {
   const s = String(v == null ? '' : v);
   return /^[=+\-@]/.test(s) ? "'" + s : s;
