@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Confluence table converter</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #1a1a1a; background: #eceae6; }
+  .panel { max-width: 1100px; margin: 24px auto; background: #fff; padding: 20px 24px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: #666; margin: 0 0 18px; font-size: 14px; }
+  .drop { border: 2px dashed #b9b6ae; border-radius: 8px; padding: 28px; text-align: center; color: #555; font-size: 15px; cursor: pointer; }
+  .drop.over { border-color: #1f5fbf; background: #f1f6fd; }
+  .drop b { color: #1f5fbf; }
+  h2 { font-size: 15px; margin: 22px 0 8px; }
+  .tables { display: flex; flex-direction: column; gap: 6px; }
+  .tables label { display: flex; gap: 10px; align-items: baseline; padding: 8px 10px; border: 1px solid #ddd; border-radius: 6px; cursor: pointer; font-size: 14px; }
+  .tables label:has(input:checked) { border-color: #1f5fbf; background: #f1f6fd; }
+  .tables .heads { color: #555; font-size: 13px; }
+  .opts { font-size: 14px; display: flex; gap: 18px; flex-wrap: wrap; align-items: center; }
+  .opts input[type=text] { width: 60px; font: inherit; padding: 2px 6px; }
+  .buttons { display: flex; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
+  button { font: inherit; font-size: 14px; padding: 8px 14px; border-radius: 6px; border: 1px solid #1f5fbf; background: #1f5fbf; color: #fff; cursor: pointer; }
+  button.secondary { background: #fff; color: #1f5fbf; }
+  button:disabled { opacity: .4; cursor: default; }
+  .msg { font-size: 13px; margin-top: 10px; min-height: 18px; }
+  .msg.err { color: #b00020; }
+  .preview { overflow: auto; max-height: 420px; border: 1px solid #ddd; border-radius: 6px; margin-top: 10px; }
+  .preview table { border-collapse: collapse; font-size: 12px; }
+  .preview th, .preview td { border: 1px solid #e2e2e2; padding: 4px 6px; text-align: left; vertical-align: top; max-width: 320px; }
+  .preview th { background: #f6f5f2; position: sticky; top: 0; }
+  .tip { font-size: 13px; color: #555; background: #f6f5f2; padding: 10px 12px; border-radius: 6px; margin-top: 16px; line-height: 1.5; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<div class="panel">
+  <h1>Confluence table converter</h1>
+  <p class="sub">Works offline. The file is read in this browser and never uploaded anywhere.</p>
+
+  <div id="drop" class="drop">Drop the Confluence HTML export here, or <b>click to choose the file</b>
+    <input id="file" type="file" accept=".html,.htm,text/html" class="hidden">
+  </div>
+  <div id="msg" class="msg"></div>
+
+  <div id="pick" class="hidden">
+    <h2>1. Pick the laptop table</h2>
+    <div id="tables" class="tables"></div>
+
+    <h2>2. Options</h2>
+    <div class="opts">
+      <label><input id="trim" type="checkbox" checked> Drop empty rows and columns</label>
+      <label>Line breaks inside a cell become <input id="joiner" type="text" value="; "></label>
+    </div>
+
+    <div class="buttons">
+      <button id="copy">Copy for Google Sheets</button>
+      <button id="csv" class="secondary">Download CSV</button>
+    </div>
+    <div id="msg2" class="msg"></div>
+
+    <h2>Preview</h2>
+    <div id="preview" class="preview"></div>
+
+    <div class="tip">
+      <b>Copy for Google Sheets:</b> click cell A1 on the <i>Confluence import</i> tab and paste.<br>
+      <b>Download CSV:</b> on the <i>Confluence import</i> tab, use File &gt; Import &gt; Upload, then choose <i>Replace current sheet</i>.<br>
+      Then run Laptop tracker &gt; 2. Import from Confluence.
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var grids = [];      // one 2D array of strings per table found
+  var fileName = 'confluence-table';
+
+  function msg(el, text, err) { el.textContent = text; el.className = 'msg' + (err ? ' err' : ''); }
+
+  // File input and drag and drop
+  $('drop').addEventListener('click', function () { $('file').click(); });
+  $('file').addEventListener('change', function () { if (this.files[0]) load(this.files[0]); });
+  ['dragenter', 'dragover'].forEach(function (ev) {
+    $('drop').addEventListener(ev, function (e) { e.preventDefault(); $('drop').classList.add('over'); });
+  });
+  ['dragleave', 'drop'].forEach(function (ev) {
+    $('drop').addEventListener(ev, function (e) { e.preventDefault(); $('drop').classList.remove('over'); });
+  });
+  $('drop').addEventListener('drop', function (e) {
+    var f = e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) load(f);
+  });
+
+  function load(file) {
+    fileName = file.name.replace(/\.[^.]+$/, '') || 'confluence-table';
+    var reader = new FileReader();
+    reader.onload = function () {
+      try { parse(String(reader.result)); }
+      catch (e) { msg($('msg'), 'Could not read that file: ' + e.message, true); }
+    };
+    reader.onerror = function () { msg($('msg'), 'Could not read that file.', true); };
+    reader.readAsText(file);
+  }
+
+  // Text of a cell: block elements and <br> become line breaks, whitespace tidied
+  function cellText(cell) {
+    var clone = cell.cloneNode(true);
+    clone.querySelectorAll('br').forEach(function (br) { br.replaceWith('\n'); });
+    clone.querySelectorAll('p, div, li, h1, h2, h3, h4, h5, h6, tr').forEach(function (b) {
+      b.insertAdjacentText('beforebegin', '\n');
+      b.insertAdjacentText('afterend', '\n');
+    });
+    clone.querySelectorAll('td, th').forEach(function (c) { c.insertAdjacentText('afterend', ' '); });
+    clone.querySelectorAll('script, style').forEach(function (s) { s.remove(); });
+    return clone.textContent
+      .replace(/ /g, ' ')
+      .split('\n')
+      .map(function (l) { return l.replace(/[ \t\r\f\v]+/g, ' ').trim(); })
+      .filter(function (l) { return l !== ''; })
+      .join('\n');
+  }
+
+  // Turn a <table> into a grid, expanding colspan and rowspan. Nested tables are
+  // left inside their parent cell rather than treated as rows.
+  function tableToGrid(table) {
+    var rows = Array.prototype.filter.call(table.querySelectorAll('tr'), function (tr) {
+      return tr.closest('table') === table;
+    });
+    var grid = [];
+    rows.forEach(function (tr, r) {
+      grid[r] = grid[r] || [];
+      var c = 0;
+      Array.prototype.forEach.call(tr.children, function (cell) {
+        if (cell.tagName !== 'TD' && cell.tagName !== 'TH') return;
+        while (grid[r][c] !== undefined) c++;
+        var text = cellText(cell);
+        var cs = Math.max(1, parseInt(cell.getAttribute('colspan'), 10) || 1);
+        var rs = Math.max(1, parseInt(cell.getAttribute('rowspan'), 10) || 1);
+        for (var i = 0; i < rs; i++) {
+          grid[r + i] = grid[r + i] || [];
+          for (var j = 0; j < cs; j++) grid[r + i][c + j] = text;
+        }
+        c += cs;
+      });
+    });
+    var width = grid.reduce(function (m, row) { return Math.max(m, row.length); }, 0);
+    return grid.map(function (row) {
+      var out = [];
+      for (var i = 0; i < width; i++) out.push(row[i] === undefined ? '' : row[i]);
+      return out;
+    });
+  }
+
+  function parse(html) {
+    var doc = new DOMParser().parseFromString(html, 'text/html');
+    var tables = Array.prototype.slice.call(doc.querySelectorAll('table'));
+    grids = tables.map(tableToGrid).filter(function (g) { return g.length > 1 && g[0].length > 1; });
+    if (!grids.length) {
+      msg($('msg'), 'No tables with at least two rows and two columns were found in that file.', true);
+      $('pick').classList.add('hidden');
+      return;
+    }
+    // Biggest table first: that's almost always the laptop list
+    var order = grids.map(function (g, i) { return i; })
+      .sort(function (a, b) { return grids[b].length - grids[a].length; });
+    $('tables').innerHTML = '';
+    order.forEach(function (i, k) {
+      var g = grids[i];
+      var label = document.createElement('label');
+      label.innerHTML = '<input type="radio" name="t" value="' + i + '"' + (k === 0 ? ' checked' : '') + '>' +
+        '<span><b>Table ' + (i + 1) + '</b>: ' + (g.length - 1) + ' rows, ' + g[0].length + ' columns' +
+        '<br><span class="heads"></span></span>';
+      label.querySelector('.heads').textContent = g[0].map(function (h) { return h.replace(/\n/g, ' '); }).join(' | ');
+      $('tables').appendChild(label);
+    });
+    $('tables').querySelectorAll('input').forEach(function (r) { r.addEventListener('change', render); });
+    msg($('msg'), 'Found ' + grids.length + ' table' + (grids.length > 1 ? 's' : '') + ' in ' + fileName + '.');
+    $('pick').classList.remove('hidden');
+    render();
+  }
+
+  function selected() {
+    var r = document.querySelector('input[name=t]:checked');
+    var g = grids[Number(r.value)];
+    var joiner = $('joiner').value;
+    var out = g.map(function (row) { return row.map(function (v) { return v.split('\n').join(joiner); }); });
+    if ($('trim').checked) {
+      out = out.filter(function (row) { return row.some(function (v) { return v.trim() !== ''; }); });
+      var keep = out[0].map(function (_, c) { return out.some(function (row) { return row[c].trim() !== ''; }); });
+      out = out.map(function (row) { return row.filter(function (_, c) { return keep[c]; }); });
+    }
+    return out;
+  }
+
+  function render() {
+    var g = selected();
+    var t = document.createElement('table');
+    g.slice(0, 51).forEach(function (row, r) {
+      var tr = t.insertRow();
+      row.forEach(function (v) {
+        var cell = document.createElement(r === 0 ? 'th' : 'td');
+        cell.textContent = v;
+        tr.appendChild(cell);
+      });
+    });
+    $('preview').innerHTML = '';
+    $('preview').appendChild(t);
+    msg($('msg2'), (g.length - 1) + ' rows ready' + (g.length > 51 ? ' (preview shows the first 50)' : '') + '.');
+  }
+  $('trim').addEventListener('change', render);
+  $('joiner').addEventListener('input', render);
+
+  // Tab-separated text, which Google Sheets splits into cells on paste.
+  // Line breaks were already joined, so tabs are the only thing to strip.
+  function toTsv(g) {
+    return g.map(function (row) { return row.map(function (v) { return v.replace(/\t/g, ' '); }).join('\t'); }).join('\n');
+  }
+  function toCsv(g) {
+    return g.map(function (row) {
+      return row.map(function (v) {
+        return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+      }).join(',');
+    }).join('\r\n');
+  }
+
+  $('copy').addEventListener('click', function () {
+    var text = toTsv(selected());
+    var done = function () { msg($('msg2'), 'Copied. Click A1 on the Confluence import tab and paste.'); };
+    var fallback = function () {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (e) {}
+      ta.remove();
+      if (ok) done(); else msg($('msg2'), 'This browser blocked copying. Use Download CSV instead.', true);
+    };
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(done, fallback);
+    } else {
+      fallback();
+    }
+  });
+
+  $('csv').addEventListener('click', function () {
+    // Byte order mark so Excel also opens accented names correctly
+    var blob = new Blob(['﻿' + toCsv(selected())], { type: 'text/csv;charset=utf-8' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = fileName + '.csv';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    msg($('msg2'), 'Saved ' + a.download + '.');
+  });
+})();
+</script>
+</body>
+</html>

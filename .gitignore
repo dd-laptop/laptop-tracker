@@ -1,0 +1,7 @@
+# clasp: project file (Script ID) and login token stay local
+.clasp.json
+.clasprc.json
+node_modules/
+_site/
+.DS_Store
+Thumbs.db

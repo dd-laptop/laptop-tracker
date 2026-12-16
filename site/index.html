@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Laptop tracker</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #F5F5F7; color: #6E6E73;
+         font: 17px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; text-align: center; padding: 0 24px; }
+  a { color: #0071E3; }
+</style>
+<script>
+  // Every printed sticker points at this page. The borrower page address is
+  // filled in at deploy time from the BORROWER_URL secret (see
+  // .github/workflows/pages.yml), so it isn't stored in the repo.
+  var TARGET = '__BORROWER_URL__';
+
+  var id = new URLSearchParams(location.search).get('i') || '';
+  var dest = TARGET + '?i=' + encodeURIComponent(id);
+  if (TARGET.indexOf('https://') === 0) location.replace(dest);
+</script>
+</head>
+<body>
+  <p>Opening the laptop tracker… <a id="go" href="#">Tap here</a> if nothing happens.</p>
+  <script>document.getElementById('go').href = dest;</script>
+</body>
+</html>

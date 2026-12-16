@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+  :root {
+    --canvas: #F5F5F7;
+    --surface: #FFFFFF;
+    --ink: #1D1D1F;
+    --ink-2: #6E6E73;
+    --hair: #D2D2D7;
+    --fill: #E8E8ED;
+    --accent: #0071E3;
+    --accent-press: #0062C4;
+    --good: #1D8A4E;
+    --warn-ink: #8A4B00;
+    --warn-bg: #FFF4E0;
+    --radius-l: 22px;
+    --radius-m: 14px;
+    --radius-s: 10px;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; background: var(--canvas); color: var(--ink);
+    font: 17px/1.47 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    letter-spacing: -0.01em;
+  }
+  button, input, select { font: inherit; color: inherit; letter-spacing: inherit; }
+  :focus-visible { outline: 3px solid rgba(0,113,227,.45); outline-offset: 2px; border-radius: 8px; }
+
+  .wrap { max-width: 520px; margin: 0 auto; padding: 28px 20px calc(120px + env(safe-area-inset-bottom)); }
+
+  /* Header: the serial is the thing people match against the sticker */
+  .model { color: var(--ink-2); font-size: 15px; margin: 0; }
+  .serial { font-size: 34px; line-height: 1.12; font-weight: 700; letter-spacing: -0.02em; margin: 2px 0 22px; word-break: break-all; }
+
+  /* Holder statement: the one bold moment */
+  .holder { background: var(--surface); border-radius: var(--radius-l); padding: 20px; display: flex; gap: 16px; align-items: center; }
+  .avatar { flex: none; width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; font-weight: 600; font-size: 20px; color: #fff; }
+  .avatar svg { width: 26px; height: 26px; }
+  .holder .who { font-size: 22px; line-height: 1.2; font-weight: 600; letter-spacing: -0.015em; margin: 0; }
+  .holder .when { color: var(--ink-2); font-size: 15px; margin: 4px 0 0; }
+
+  .note { margin-top: 12px; background: var(--warn-bg); color: var(--warn-ink); border-radius: var(--radius-m); padding: 12px 16px; font-size: 15px; display: flex; gap: 10px; }
+  .note svg { flex: none; width: 18px; height: 18px; margin-top: 2px; }
+  .notice { margin-top: 12px; background: var(--fill); border-radius: var(--radius-m); padding: 14px 16px; font-size: 15px; color: var(--ink-2); }
+
+  h2 { font-size: 22px; line-height: 1.25; font-weight: 700; letter-spacing: -0.015em; margin: 34px 0 12px; }
+
+  /* Segmented control */
+  .seg { display: grid; grid-template-columns: repeat(3, 1fr); background: var(--fill); border-radius: 12px; padding: 3px; gap: 3px; }
+  .seg button { border: 0; background: transparent; border-radius: 9px; padding: 9px 4px; font-size: 15px; font-weight: 500; cursor: pointer; color: var(--ink); }
+  .seg button[aria-pressed="true"] { background: var(--surface); box-shadow: 0 1px 3px rgba(0,0,0,.12), 0 0 0 .5px rgba(0,0,0,.04); font-weight: 600; }
+
+  /* Grouped rows, like iOS Settings */
+  .group { background: var(--surface); border-radius: var(--radius-m); margin-top: 14px; overflow: hidden; }
+  .row { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 10px 16px; position: relative; }
+  .row + .row::before { content: ""; position: absolute; top: 0; left: 16px; right: 0; border-top: .5px solid var(--hair); }
+  .row .label { flex: 1; }
+  .row .value { color: var(--ink-2); }
+  .row select { flex: 1; min-width: 0; border: 0; background: transparent; text-align: right; text-align-last: right; color: var(--accent); appearance: none; -webkit-appearance: none; padding: 6px 0; cursor: pointer; }
+  .row select:invalid, .row select.empty { color: var(--ink-2); }
+  .link { border: 0; background: none; color: var(--accent); padding: 6px 0; cursor: pointer; font-size: 17px; }
+  .row input[type=date], .row input[type=text] { flex: 1; min-width: 0; border: 0; background: transparent; text-align: right; padding: 6px 0; color: var(--ink); }
+  .row input::placeholder { color: #A1A1A6; }
+
+  /* Locker choices */
+  .choice { width: 100%; border: 0; background: transparent; text-align: left; cursor: pointer; }
+  .choice .tick { width: 22px; height: 22px; color: var(--accent); visibility: hidden; }
+  .choice[aria-checked="true"] .tick { visibility: visible; }
+  .choice[aria-checked="true"] .label { font-weight: 600; }
+
+  .help { color: var(--ink-2); font-size: 13px; margin: 8px 16px 0; line-height: 1.4; }
+
+  /* Disclosure sections */
+  details { margin-top: 14px; background: var(--surface); border-radius: var(--radius-m); overflow: hidden; }
+  details > summary { list-style: none; cursor: pointer; display: flex; align-items: center; min-height: 52px; padding: 10px 16px; gap: 12px; }
+  details > summary::-webkit-details-marker { display: none; }
+  details > summary .label { flex: 1; }
+  details > summary .count { color: var(--ink-2); }
+  details > summary .chev { width: 14px; height: 14px; color: #A1A1A6; transition: transform .2s ease; }
+  details[open] > summary .chev { transform: rotate(90deg); }
+  details .body { padding: 0 16px 14px; }
+  details.inner { margin-top: 14px; }
+
+  .kit { margin: 0; padding: 0; list-style: none; }
+  .kit li { padding: 7px 0; border-top: .5px solid var(--hair); font-size: 15px; }
+  .kit li:first-child { border-top: 0; }
+
+  .timeline { list-style: none; margin: 0; padding: 0; }
+  .timeline li { display: grid; grid-template-columns: 14px 1fr; gap: 12px; padding: 8px 0; }
+  .timeline .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--hair); margin-top: 7px; justify-self: center; }
+  .timeline li:first-child .dot { background: var(--accent); }
+  .timeline .t1 { font-size: 15px; font-weight: 500; }
+  .timeline .t2 { font-size: 13px; color: var(--ink-2); }
+
+  /* Fixed action bar */
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; padding: 12px 20px calc(12px + env(safe-area-inset-bottom));
+         background: rgba(245,245,247,.82); -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px);
+         border-top: .5px solid rgba(0,0,0,.08); }
+  .bar .inner { max-width: 480px; margin: 0 auto; }
+  .primary { width: 100%; border: 0; border-radius: var(--radius-m); background: var(--accent); color: #fff; font-weight: 600; font-size: 17px; padding: 16px; cursor: pointer; transition: background .15s ease, opacity .15s ease; }
+  .primary:active { background: var(--accent-press); }
+  .primary:disabled { opacity: .35; cursor: default; }
+  .err { color: #C4002B; font-size: 14px; text-align: center; margin: 0 0 8px; min-height: 0; }
+
+  /* Done state */
+  .done { text-align: center; padding-top: 12vh; }
+  .done .mark { width: 84px; height: 84px; border-radius: 50%; background: var(--good); display: grid; place-items: center; margin: 0 auto 22px; }
+  .done .mark svg { width: 40px; height: 40px; color: #fff; }
+  .done .mark path { stroke-dasharray: 40; stroke-dashoffset: 40; animation: draw .45s .1s ease-out forwards; }
+  @keyframes draw { to { stroke-dashoffset: 0; } }
+  .done h1 { font-size: 34px; letter-spacing: -0.02em; margin: 0 0 8px; }
+  .done p { color: var(--ink-2); margin: 0 auto; max-width: 320px; }
+
+  /* Search */
+  .search { width: 100%; border: 0; background: var(--fill); border-radius: 12px; padding: 11px 14px; font-size: 17px; }
+  .result { width: 100%; border: 0; background: transparent; text-align: left; cursor: pointer; }
+  .result .label { display: flex; flex-direction: column; }
+  .result .sub { color: var(--ink-2); font-size: 14px; }
+  .result .chev { width: 14px; height: 14px; color: #A1A1A6; flex: none; }
+  .page-title { font-size: 34px; font-weight: 700; letter-spacing: -0.02em; margin: 0 0 6px; }
+  .lede { color: var(--ink-2); margin: 0 0 18px; }
+
+  /* Loading */
+  .skel { background: linear-gradient(90deg, #ebebef 0%, #f3f3f6 50%, #ebebef 100%); background-size: 200% 100%; animation: shimmer 1.2s linear infinite; border-radius: 10px; }
+  @keyframes shimmer { to { background-position: -200% 0; } }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+    .done .mark path { stroke-dashoffset: 0; }
+  }
+</style>
+</head>
+<body>
+<main class="wrap" id="app">
+  <div class="skel" style="height:16px;width:40%"></div>
+  <div class="skel" style="height:38px;width:70%;margin:10px 0 22px"></div>
+  <div class="skel" style="height:96px;border-radius:22px"></div>
+</main>
+<div class="bar" id="bar" hidden>
+  <div class="inner">
+    <p class="err" id="err" role="alert"></p>
+    <button class="primary" id="go" disabled>Choose an option</button>
+  </div>
+</div>
+
+<script>
+(function () {
+  var NAME_KEY = 'laptopTracker.name';
+  var view = null;        // from getBorrowView
+  var mode = 'take';      // take | return | pass
+  var pick = { name: '', locker: '', other: '', changingName: false };
+
+  var ICON = {
+    chev: '<svg class="chev" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 2.5 9.5 7 5 11.5"/></svg>',
+    tick: '<svg class="tick" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 11.5 9.2 15.5 17 7"/></svg>',
+    locker: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 7h6M9 10h6M15 14v2"/></svg>',
+    wrench: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.2L4 16.8 7.2 20l5.3-5.3a4 4 0 0 0 5.2-5.4l-2.5 2.5-2.6-.6-.6-2.6z"/></svg>',
+    question: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2-2.4 3.6M12 17h.01"/></svg>',
+    warn: '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 18 17H2z"/><path d="M10 8.5v3.5M10 14.5h.01"/></svg>',
+    check: '<svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path d="M10 21 17 28 30 13"/></svg>'
+  };
+
+  function $(id) { return document.getElementById(id); }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } }
+  function run(fn, arg, ok, fail) {
+    google.script.run.withSuccessHandler(ok).withFailureHandler(function (e) {
+      (fail || showErr)((e && e.message) || 'Something went wrong. Check your connection and try again.');
+    })[fn](arg);
+  }
+
+  // ---- Words and dates ----
+  var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  function day(ms) { var d = new Date(ms); return d.getDate() + ' ' + MONTHS[d.getMonth()] + (d.getFullYear() !== new Date().getFullYear() ? ' ' + d.getFullYear() : ''); }
+  function time(ms) { var d = new Date(ms); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
+  function howLong(ms) {
+    var days = Math.floor((Date.now() - ms) / 86400000);
+    if (days <= 0) return 'today';
+    if (days === 1) return '1 day';
+    if (days < 60) return days + ' days';
+    var months = Math.round(days / 30);
+    return months < 24 ? months + ' months' : Math.round(days / 365) + ' years';
+  }
+  function kindOf(name) {
+    if (!view) return 'other';
+    if (view.people.indexOf(name) >= 0) return 'person';
+    if (view.lockers.indexOf(name) >= 0) return 'locker';
+    if (name === 'Out for repair') return 'repair';
+    return 'other';
+  }
+  function initials(name) {
+    var parts = String(name).trim().split(/\s+/);
+    return ((parts[0] || '')[0] || '').toUpperCase() + (parts.length > 1 ? (parts[parts.length - 1][0] || '').toUpperCase() : '');
+  }
+  // A stable, calm colour per person so the same name always looks the same
+  var HUES = ['#5E5CE6', '#0A84FF', '#30B0C7', '#34A853', '#FF9F0A', '#FF6482', '#AF52DE', '#8E8E93'];
+  function hue(name) { var h = 0; for (var i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0; return HUES[h % HUES.length]; }
+
+  function rememberedName() {
+    var n = store(NAME_KEY);
+    return n && view && view.people.indexOf(n) >= 0 ? n : '';
+  }
+
+  // ---- Load ----
+  function start() {
+    google.script.url.getLocation(function (loc) { load((loc.parameter && loc.parameter.i) || ''); });
+  }
+  function load(id) {
+    run('getBorrowView', id, function (v) {
+      view = v;
+      if (!v.item) return renderSearch(v.notFound);
+      pick = { name: rememberedName(), locker: v.lockers.length === 1 ? v.lockers[0] : '', other: '', changingName: false };
+      var h = v.item.holder;
+      mode = (kindOf(h) === 'person' && h === pick.name) ? 'return' : 'take';
+      renderItem();
+    }, function (msg) {
+      $('app').innerHTML = '<h1 class="page-title">Can\'t load this item</h1><p class="lede">' + esc(msg) + '</p>' +
+        '<button class="primary" id="retry">Try again</button>';
+      $('bar').hidden = true;
+      $('retry').onclick = function () { location.reload(); };
+    });
+  }
+
+  // ---- Item view ----
+  function holderBlock(it) {
+    var h = it.holder, k = kindOf(h), avatar, who;
+    if (k === 'person') { avatar = '<div class="avatar" style="background:' + hue(h) + '">' + esc(initials(h)) + '</div>'; who = 'With ' + esc(h); }
+    else if (k === 'locker') { avatar = '<div class="avatar" style="background:#636366">' + ICON.locker + '</div>'; who = 'In ' + esc(h); }
+    else if (h === 'Out for repair') { avatar = '<div class="avatar" style="background:#8E8E93">' + ICON.wrench + '</div>'; who = 'Out for repair'; }
+    else { avatar = '<div class="avatar" style="background:#AEAEB2">' + ICON.question + '</div>'; who = h === 'No record' ? 'No one recorded yet' : esc(h); }
+    var when = it.since ? 'Since ' + day(it.since) + ', ' + (howLong(it.since) === 'today' ? 'today' : howLong(it.since) + ' ago') : '';
+    return '<section class="holder" aria-label="Who has it now">' + avatar +
+      '<div><p class="who">' + who + '</p>' + (when ? '<p class="when">' + when + '</p>' : '') + '</div></section>';
+  }
+
+  function kitList(kit) {
+    var parts = String(kit).split(/[;,]\s*/).map(function (s) { return s.trim(); }).filter(Boolean);
+    return '<ul class="kit">' + parts.map(function (p) { return '<li>' + esc(p) + '</li>'; }).join('') + '</ul>';
+  }
+
+  function movesList(moves) {
+    return '<ul class="timeline">' + moves.map(function (m) {
+      var k = kindOf(m.holder);
+      var line = k === 'person' ? esc(m.holder) : k === 'locker' ? 'Back in ' + esc(m.holder) : esc(m.holder);
+      var sub = m.t ? day(m.t) + ', ' + time(m.t) : '';
+      if (m.source) sub += (sub ? '. ' : '') + esc(m.source);
+      return '<li><span class="dot"></span><div><div class="t1">' + line + '</div><div class="t2">' + sub + '</div>' +
+        (m.note ? '<div class="t2">' + esc(m.note) + '</div>' : '') + '</div></li>';
+    }).join('') + '</ul>';
+  }
+
+  function options(list, selected, placeholder) {
+    return '<option value=""' + (selected ? '' : ' selected') + ' disabled>' + esc(placeholder) + '</option>' +
+      list.map(function (x) { return '<option' + (x === selected ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('');
+  }
+
+  function actionBody() {
+    var it = view.item;
+    if (mode === 'take') {
+      if (pick.name && !pick.changingName) {
+        return '<div class="group"><div class="row"><span class="label">You\'re ' + esc(pick.name) + '</span>' +
+          '<button class="link" id="changeName">Not you?</button></div></div>';
+      }
+      return '<div class="group"><label class="row"><span class="label">Your name</span>' +
+        '<select id="nameSel" class="' + (pick.name ? '' : 'empty') + '">' + options(view.people, pick.name, 'Choose') + '</select></label></div>' +
+        '<p class="help">This phone will remember you next time.</p>';
+    }
+    if (mode === 'return') {
+      if (!view.lockers.length) return '<div class="notice">No lockers are set up yet. Ask an admin.</div>';
+      return '<div class="group" role="radiogroup" aria-label="Which locker">' + view.lockers.map(function (l) {
+        return '<button class="row choice" role="radio" data-locker="' + esc(l) + '" aria-checked="' + (pick.locker === l) + '">' +
+          '<span class="label">' + esc(l) + '</span>' + ICON.tick + '</button>';
+      }).join('') + '</div>';
+    }
+    var others = view.people.filter(function (p) { return p !== it.holder; }).concat(view.states);
+    return '<div class="group"><label class="row"><span class="label">Give it to</span>' +
+      '<select id="otherSel" class="' + (pick.other ? '' : 'empty') + '">' + options(others, pick.other, 'Choose') + '</select></label></div>';
+  }
+
+  function target() {
+    if (mode === 'take') return pick.name;
+    if (mode === 'return') return pick.locker;
+    return pick.other;
+  }
+  function buttonLabel() {
+    var t = target();
+    if (mode === 'take') return t ? 'Take ' + view.item.id : 'Choose your name';
+    if (mode === 'return') return t ? 'Return to ' + t : 'Choose a locker';
+    if (!t) return 'Choose who gets it';
+    return t === 'Out for repair' ? 'Mark as out for repair' : 'Give to ' + t;
+  }
+
+  function renderItem() {
+    var it = view.item, v = view;
+    var html = '<p class="model">' + esc([it.model, it.type && it.type !== 'Laptop' ? it.type : ''].filter(Boolean).join(', ') || it.type) + '</p>' +
+      '<h1 class="serial">' + esc(it.id) + '</h1>' + holderBlock(it);
+    if (it.kitNote) html += '<div class="note">' + ICON.warn + '<span>' + esc(it.kitNote) + '</span></div>';
+
+    var canMove = !it.retired && !it.adminOnly;
+    if (it.retired) html += '<div class="notice">This item is retired. If you\'ve found it in use, tell an admin.</div>';
+    else if (it.adminOnly) html += '<div class="notice">' + esc(it.type) + 's are moved by admins only.</div>';
+
+    if (canMove) {
+      html += '<h2>What\'s happening?</h2>' +
+        '<div class="seg" role="group" aria-label="What\'s happening">' +
+        segBtn('take', 'Taking it') + segBtn('return', 'Returning') + segBtn('pass', 'Passing on') + '</div>' +
+        '<div id="action">' + actionBody() + '</div>' +
+        '<details class="inner" id="more"><summary><span class="label">Different day, or something missing</span>' + ICON.chev + '</summary><div class="body" style="padding:0">' +
+        '<label class="row"><span class="label">Moved on</span><input id="when" type="date" max="' + isoToday() + '"></label>' +
+        '<label class="row"><span class="label">Problem</span><input id="note" type="text" maxlength="300" placeholder="e.g. charger missing"></label>' +
+        '<p class="help" style="margin:4px 16px 14px">Leave the date blank if it\'s moving now. Once a problem is sorted, write "' + esc(v.clearedText) + '".</p>' +
+        '</div></details>';
+    }
+
+    if (it.kit) html += '<details><summary><span class="label">What\'s in the kit</span>' + ICON.chev + '</summary><div class="body">' + kitList(it.kit) + '</div></details>';
+    if (v.moves && v.moves.length) {
+      html += '<details><summary><span class="label">Recent moves</span><span class="count">' + v.moves.length + '</span>' + ICON.chev + '</summary>' +
+        '<div class="body">' + movesList(v.moves) + '</div></details>';
+    }
+    html += '<p class="help" style="margin-top:22px"><button class="link" id="find" style="font-size:15px">Find another item</button></p>';
+
+    $('app').innerHTML = html;
+    $('bar').hidden = !canMove;
+    wire();
+  }
+  function segBtn(m, label) { return '<button data-mode="' + m + '" aria-pressed="' + (mode === m) + '">' + label + '</button>'; }
+  function isoToday() { var d = new Date(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+
+  function refreshAction() {
+    var a = $('action'); if (!a) return;
+    a.innerHTML = actionBody();
+    document.querySelectorAll('.seg button').forEach(function (b) { b.setAttribute('aria-pressed', b.getAttribute('data-mode') === mode); });
+    wireAction();
+    updateButton();
+  }
+  function updateButton() {
+    var go = $('go');
+    go.textContent = buttonLabel();
+    var t = target();
+    // Taking an item you already hold is a no-op; everything else needs a choice
+    go.disabled = !t || t === view.item.holder;
+    if (t && t === view.item.holder) go.textContent = mode === 'take' ? 'You already have it' : 'It\'s already there';
+    $('err').textContent = '';
+  }
+
+  function wire() {
+    document.querySelectorAll('.seg button').forEach(function (b) {
+      b.onclick = function () { mode = b.getAttribute('data-mode'); refreshAction(); };
+    });
+    var f = $('find'); if (f) f.onclick = function () { renderSearch(''); };
+    wireAction();
+    updateButton();
+    $('go').onclick = submit;
+  }
+  function wireAction() {
+    var c = $('changeName'); if (c) c.onclick = function () { pick.changingName = true; refreshAction(); var s = $('nameSel'); if (s) s.focus(); };
+    var n = $('nameSel'); if (n) n.onchange = function () { pick.name = n.value; n.classList.toggle('empty', !n.value); updateButton(); };
+    var o = $('otherSel'); if (o) o.onchange = function () { pick.other = o.value; o.classList.toggle('empty', !o.value); updateButton(); };
+    document.querySelectorAll('[data-locker]').forEach(function (b) {
+      b.onclick = function () { pick.locker = b.getAttribute('data-locker'); refreshAction(); };
+    });
+  }
+
+  function showErr(msg) { $('err').textContent = msg; var go = $('go'); go.disabled = false; go.textContent = buttonLabel(); }
+
+  function submit() {
+    var t = target(); if (!t) return;
+    var go = $('go');
+    go.disabled = true; go.textContent = 'Saving…';
+    var me = mode === 'take' ? pick.name : rememberedName();
+    run('logFromPage', {
+      id: view.item.id, holder: t, when: ($('when') || {}).value || '', note: ($('note') || {}).value || '', name: me || ''
+    }, function (res) {
+      if (mode === 'take') store(NAME_KEY, pick.name);
+      renderDone(res.holder);
+    });
+  }
+
+  function renderDone(holder) {
+    var id = view.item.id, k = kindOf(holder), title, body;
+    if (mode === 'take') { title = 'It\'s yours'; body = esc(id) + ' is now with you. Scan the sticker again when you hand it back.'; }
+    else if (k === 'locker') { title = 'Returned'; body = esc(id) + ' is back in ' + esc(holder) + '. Thanks.'; }
+    else if (holder === 'Out for repair') { title = 'Marked for repair'; body = esc(id) + ' is out for repair.'; }
+    else { title = 'Passed on'; body = esc(id) + ' is now with ' + esc(holder) + '.'; }
+    $('bar').hidden = true;
+    $('app').innerHTML = '<section class="done" aria-live="polite"><div class="mark">' + ICON.check + '</div>' +
+      '<h1>' + title + '</h1><p>' + body + '</p>' +
+      '<p style="margin-top:28px"><button class="link" id="again">View ' + esc(id) + '</button></p></section>';
+    $('again').onclick = function () { $('app').innerHTML = ''; load(id); };
+  }
+
+  // ---- Search view (no sticker, or a sticker we don't recognise) ----
+  function renderSearch(notFound) {
+    $('bar').hidden = true;
+    var list = view && view.list;
+    if (!list) { run('getBorrowView', '', function (v) { view = v; renderSearch(notFound); }); return; }
+    $('app').innerHTML = '<h1 class="page-title">Find an item</h1>' +
+      '<p class="lede">' + (notFound ? 'There\'s no item called ' + esc(notFound) + '. Search by the serial on the laptop\'s own label.' :
+        'Search by serial number or model.') + '</p>' +
+      '<input id="q" class="search" type="search" placeholder="Serial or model" autocomplete="off" autocapitalize="characters">' +
+      '<div class="group" id="results"></div>';
+    var q = $('q');
+    var draw = function () {
+      var s = q.value.trim().toLowerCase();
+      var hits = list.filter(function (x) { return !s || (x.id + ' ' + x.model).toLowerCase().indexOf(s) >= 0; }).slice(0, 40);
+      $('results').innerHTML = hits.length ? hits.map(function (x) {
+        return '<button class="row result" data-id="' + esc(x.id) + '"><span class="label"><span>' + esc(x.id) + '</span>' +
+          '<span class="sub">' + esc(x.model) + (x.holder ? ', ' + esc(kindOf(x.holder) === 'locker' ? 'in ' + x.holder : x.holder) : '') + '</span></span>' + ICON.chev + '</button>';
+      }).join('') : '<div class="row"><span class="label" style="color:var(--ink-2)">Nothing matches "' + esc(q.value) + '"</span></div>';
+      document.querySelectorAll('.result').forEach(function (b) {
+        b.onclick = function () { $('app').innerHTML = ''; load(b.getAttribute('data-id')); };
+      });
+    };
+    q.oninput = draw;
+    draw();
+  }
+
+  start();
+})();
+</script>
+</body>
+</html>
