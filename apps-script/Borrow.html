@@ -411,7 +411,7 @@
     var q = $('q');
     var draw = function () {
       var s = q.value.trim().toLowerCase();
-      var hits = list.filter(function (x) { return !s || (x.id + ' ' + x.model).toLowerCase().indexOf(s) >= 0; }).slice(0, 40);
+      var hits = list.filter(function (x) { return !s || (x.id + ' ' + x.model).toLowerCase().indexOf(s) >= 0; });
       $('results').innerHTML = hits.length ? hits.map(function (x) {
         return '<button class="row result" data-id="' + esc(x.id) + '"><span class="label"><span>' + esc(x.id) + '</span>' +
           '<span class="sub">' + esc(x.model) + (x.holder ? ', ' + esc(kindOf(x.holder) === 'locker' ? 'in ' + x.holder : x.holder) : '') + '</span></span>' + ICON.chev + '</button>';
