@@ -1,9 +1,9 @@
 # clasp: project file (Script ID) and login token stay local
+.DS_Store
 .clasp.json
 .clasprc.json
-node_modules/
-_site/
-.DS_Store
+.pytest_cache/
 Thumbs.db
 __pycache__/
-.pytest_cache/
+_site/
+node_modules/

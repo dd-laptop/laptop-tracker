@@ -30,7 +30,7 @@ Every move is logged through a web page: borrowers use the sticker link, admins 
 
 ## How the pieces connect
 
-A sticker's QR code holds `https://dd-laptop.github.io/laptop-tracker/?i=<serial>`. That page forwards to the borrower deployment of the Apps Script (`.../exec?i=<serial>`). The forwarding address is the only thing printed, so the borrower page can move without reprinting stickers: change the `BORROWER_URL` secret and rerun **Publish sticker page**.
+A sticker's QR code holds `https://dd-laptop.github.io/laptop-tracker/?i=<serial>`. That page forwards to `TARGET_URL` with the serial in the query parameter `SERIAL_PARAM`: today the borrower deployment of the Apps Script (`.../exec?i=<serial>`). The forwarding address is the only thing printed, so the target can move without reprinting stickers. To send every sticker to a FormSG form instead, set `TARGET_URL` to `https://form.gov.sg/<form id>` and `SERIAL_PARAM` to the Serial ID field's ID, then rerun **Publish sticker page**.
 
 The script has two web app deployments:
 
@@ -43,7 +43,10 @@ The script has two web app deployments:
 
 | Secret | Used by | Value |
 |---|---|---|
-| `BORROWER_URL` | Publish sticker page | The borrower deployment's `/exec` address |
+| `TARGET_URL` | Publish sticker page | Where stickers forward to: the borrower deployment's `/exec` address, or `https://form.gov.sg/<form id>`. Falls back to `BORROWER_URL` if unset |
+| `BORROWER_URL` | Publish sticker page | Older name for `TARGET_URL`, still read |
+
+Variable (same page, Variables tab): `SERIAL_PARAM`, the query parameter that carries the serial. Leave unset (`i`) for the Apps Script page; for FormSG, the Serial ID field's ID.
 | `SCRIPT_ID` | Push Apps Script | Apps Script editor > Project Settings > Script ID |
 | `CLASPRC_JSON` | Push Apps Script | Contents of `~/.clasprc.json` after `clasp login`. It's a Google sign-in token: treat it like a password |
 
@@ -63,12 +66,21 @@ The borrower address is kept out of the repo, but it isn't truly secret: the pub
    ```
    Also turn on the Apps Script API for that account: https://script.google.com/home/usersettings
 
+## Scripts for moving off the sheet
+
+```
+python3 tools/export_for_tiles.py "<backup>.xlsx" -o out/     # status_tile.csv + history_tile.csv, dates as yyyy-MM-dd HH:mm SGT
+python3 tools/labels.py out/status_tile.csv -o labels.csv     # Niimbot sheet, links via the sticker site
+python3 tools/labels.py items.csv -o labels.csv --form https://form.gov.sg/<id> --field <field id>   # links straight to FormSG
+```
+
 ## Tests
 
 ```
 node --test tests/*.test.js                     # server code against a fake Apps Script
 pip install pytest playwright && playwright install chromium
-python -m pytest tests/ui -q                    # both pages in a real browser, mocked backend
+python -m pytest tests/ui -q                    # both pages and the sticker forwarder in a real browser
+pip install openpyxl && python -m pytest tests/tools -q   # export and label scripts
 ```
 
 The **Tests** workflow runs both on every push. The fake models cell values but doesn't evaluate formulas, so after a change to the Log or Status formulas, also check the live sheet.

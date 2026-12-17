@@ -1,10 +1,16 @@
 # Publishes site/ (the sticker forwarding page) to GitHub Pages at
 # https://dd-laptop.github.io/laptop-tracker/
 #
-# The borrower page's /exec address comes from the repository secret
-# BORROWER_URL, so it never sits in the repo or its history. To move the
-# borrower page later: update the secret, then run this workflow
-# (Actions > Publish sticker page > Run workflow). Printed stickers keep working.
+# Every sticker opens that page as ?i=<serial>; it forwards to TARGET_URL with
+# the serial in the query parameter SERIAL_PARAM. Neither address sits in the
+# repo. To re-point every printed sticker (e.g. to a FormSG form): update them
+# in Settings > Secrets and variables > Actions, then run this workflow
+# (Actions > Publish sticker page > Run workflow).
+#
+#   secret   TARGET_URL     the Apps Script /exec address or https://form.gov.sg/<form id>
+#                           (falls back to the older BORROWER_URL secret if unset)
+#   variable SERIAL_PARAM   i for the Apps Script page, or the FormSG Serial ID field ID
+#                           (defaults to i)
 name: Publish sticker page
 
 on:
@@ -31,18 +37,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Fill in the borrower page address
+      - name: Fill in where stickers forward to
         env:
-          BORROWER_URL: ${{ secrets.BORROWER_URL }}
+          TARGET_URL: ${{ secrets.TARGET_URL || secrets.BORROWER_URL }}
+          SERIAL_PARAM: ${{ vars.SERIAL_PARAM || 'i' }}
         run: |
-          if [[ ! "$BORROWER_URL" =~ ^https://script\.google\.com/[A-Za-z0-9/_.-]+/exec$ ]]; then
-            echo "::error::Set the BORROWER_URL secret to the borrower deployment's /exec address (Settings > Secrets and variables > Actions)."
+          if [[ ! "$TARGET_URL" =~ ^https://(script\.google\.com/[A-Za-z0-9/_.-]+/exec|form\.gov\.sg/[A-Za-z0-9]+)$ ]]; then
+            echo "::error::Set the TARGET_URL secret to the Apps Script /exec address or https://form.gov.sg/<form id> (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+          if [[ ! "$SERIAL_PARAM" =~ ^[A-Za-z0-9_-]{1,64}$ ]]; then
+            echo "::error::SERIAL_PARAM must be a field ID made of letters, digits, _ or -."
+            exit 1
+          fi
+          if [[ "$TARGET_URL" == https://form.gov.sg/* && "$SERIAL_PARAM" == "i" ]]; then
+            echo "::error::A FormSG target needs SERIAL_PARAM set to the Serial ID field's ID."
             exit 1
           fi
           mkdir -p _site
           cp -r site/. _site/
-          sed -i "s|__BORROWER_URL__|${BORROWER_URL}|" _site/index.html
-          grep -q "__BORROWER_URL__" _site/index.html && { echo "::error::Placeholder not replaced"; exit 1; } || true
+          sed -i "s|__TARGET_URL__|${TARGET_URL}|; s|__SERIAL_PARAM__|${SERIAL_PARAM}|" _site/index.html
+          grep -q "__TARGET_URL__\|__SERIAL_PARAM__" _site/index.html && { echo "::error::Placeholder not replaced"; exit 1; } || true
 
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
