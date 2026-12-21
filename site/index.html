@@ -11,14 +11,26 @@
   a { color: #0071E3; }
 </style>
 <script>
-  // Every printed sticker points at this page. The borrower page address is
-  // filled in at deploy time from the BORROWER_URL secret (see
-  // .github/workflows/pages.yml), so it isn't stored in the repo.
+  // Every printed sticker points at this page as ?i=<serial>. The borrower
+  // page address is filled in at deploy time from the BORROWER_URL secret
+  // (see .github/workflows/pages.yml), so it isn't stored in the repo.
   var TARGET = '__BORROWER_URL__';
 
   var id = new URLSearchParams(location.search).get('i') || '';
   var dest = TARGET + '?i=' + encodeURIComponent(id);
-  if (TARGET.indexOf('https://') === 0) location.replace(dest);
+
+  // NOT IN USE. Switch to FormSG only on cutover day (docs/migration.md,
+  // "Cutover plan"). Then: replace the three lines above with the block
+  // below, put the form address and the Serial ID field's ID in it, push,
+  // and scan a real sticker to check. Every printed sticker then opens the
+  // form with its serial prefilled. Undo by reverting the commit.
+  //
+  // var FORM = 'https://form.gov.sg/<form id>';
+  // var FIELD = '<Serial ID field id>';
+  // var id = new URLSearchParams(location.search).get('i') || '';
+  // var dest = FORM + '?' + encodeURIComponent(FIELD) + '=' + encodeURIComponent(id);
+
+  if (dest.indexOf('https://') === 0) location.replace(dest);
 </script>
 </head>
 <body>
