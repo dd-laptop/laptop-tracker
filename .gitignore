@@ -7,3 +7,7 @@ _site/
 Thumbs.db
 __pycache__/
 .pytest_cache/
+out/
+*.csv
+!tests/**/*.csv
+*.xlsx
