@@ -10,7 +10,7 @@ apps-script/   The Apps Script project bound to the sheet
   Admin.html     admin page: search, log moves, verify lockers, add/edit/retire items
   Borrow.html    borrower page: what people see when they scan a sticker
 site/          Sticker forwarding page, published to GitHub Pages
-tools/         Scripts for the move off the sheet: Niimbot labels, export to Plumber Tiles
+tools/         Label scripts (Niimbot, Brother PT-D600) and the export to Plumber Tiles
 docs/          The migration plan
 tests/         Server tests (Node, fake Apps Script), page tests (Playwright), script tests
 .github/       Workflows: tests; publish the sticker page
@@ -116,6 +116,22 @@ python -m pytest tests/ui tests/tools -q        # both pages and the sticker pag
 ```
 
 The **Tests** workflow runs them on every push to `main`. The fake models cell values but doesn't evaluate formulas, so after a change to the Log or Status formulas, also check the live sheet.
+
+## Printing labels on the Brother PT-D600
+
+Uses 24mm TZe tape (TZe-251, or TZe-S251 for stronger adhesive) and a Windows PC with Brother's PT-D600 driver.
+
+1. In the sheet, run Laptop tracker > **Make labels for the Niimbot**. Open the Labels tab and use File > Download > CSV. For a sign per locker, download the Holders tab as well.
+2. Make the images:
+
+   ```
+   pip install segno pillow
+   python3 tools/pt_d600_labels.py labels.csv --lockers holders.csv -o out/pt-d600
+   ```
+
+3. Copy `out/pt-d600` to the PC, right-click `Print labels.ps1` > **Run with PowerShell**. Enter prints one test label. A serial, a range such as `#2-20`, or `all` prints more.
+
+The script reports how much tape the set needs; a TZe cassette holds 8 m. The images and `index.csv` hold serials: keep them out of the repo. The current set is in the tracker's Drive folder.
 
 ## Scripts for the move off the sheet
 

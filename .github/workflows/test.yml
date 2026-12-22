@@ -29,6 +29,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install pytest playwright openpyxl
+      - run: pip install pytest playwright openpyxl segno pillow zxing-cpp
       - run: python -m playwright install --with-deps chromium
       - run: python -m pytest tests/ui tests/tools -q
