@@ -22,7 +22,7 @@ Every move is logged through a web page: borrowers use the sticker link, admins 
 
 | Part | Version |
 |---|---|
-| Apps Script code | `main` at commit `041b2d6`. It was pasted into the editor by hand; nothing syncs it automatically |
+| Apps Script code | `main` at commit `c8fa638`. It was pasted into the editor by hand; nothing syncs it automatically |
 | Admin page deployment | Version 10 |
 | Borrower page deployment | Version 9 |
 | Sticker page | Whatever `site/` holds on `main`, redeployed on every push that changes it |
